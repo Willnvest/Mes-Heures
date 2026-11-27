@@ -447,10 +447,12 @@ function inNightWindow(minOfDay, startMin, endMin) {
 function expandShift(shift, params, holidays) {
     const mode = params.timezoneMode;
     const day = dayNumber(shift.date);
-    const startLocal = parseHHMM(shift.start);
+    const rawStart = parseHHMM(shift.start);
+    // Début compté à l'heure pleine suivante (ex. 7h45 → 8h00), si l'option est active.
+    const startLocal = params.startRoundUpToHour && rawStart % 60 ? Math.min(rawStart + (60 - (rawStart % 60)), MINUTES_PER_DAY) : rawStart;
     let endLocal = parseHHMM(shift.end);
     const observations = [];
-    const endsNextDay = endLocal <= startLocal;
+    const endsNextDay = endLocal <= rawStart;
     if (endsNextDay)
         endLocal += MINUTES_PER_DAY;
     if (endLocal - startLocal === MINUTES_PER_DAY)
@@ -476,7 +478,7 @@ function expandShift(shift, params, holidays) {
     }
     // --- Pauses horodatées ---------------------------------------------------
     const durationOnly = [];
-    for (const b of shift.breaks ?? []) {
+    for (const b of params.breaksPaid ? [] : shift.breaks ?? []) {
         const bit = b.paid ? F_PAID_BREAK : F_UNPAID_BREAK;
         if (b.start && b.end) {
             let bs = parseHHMM(b.start);
@@ -1607,6 +1609,9 @@ V.reglages = () => {
   <section class="card"><h3>Majorations</h3><p class="small">Pourcentage du taux horaire. 200&nbsp;% = l'heure est payée double. Une heure de nuit un dimanche reçoit les deux majorations, comme sur le bulletin.</p>
     ${pct('sunday', 'Dimanche', p.premiums.sundayPct)}${pct('holiday', 'Jour férié', p.premiums.holidayPct)}${pct('night', 'Nuit', p.premiums.nightPct)}
     <div class="two"><label>Nuit à partir de<input type="time" name="nstart" value="${p.night.start}"></label><label>jusqu'à<input type="time" name="nend" value="${p.night.end}"></label></div></section>
+  <section class="card"><h3>Comptage des heures</h3>
+    <label class="check"><input type="checkbox" name="paidb" ${p.breaksPaid ? 'checked' : ''}> Pauses payées<span class="hint">La pause n'est pas retirée des heures (constaté sur le bulletin d'octobre).</span></label>
+    <label class="check"><input type="checkbox" name="round" ${p.startRoundUpToHour ? 'checked' : ''}> Début compté à l'heure pleine<span class="hint">Un poste prévu à 7h45 est compté à partir de 8h00.</span></label></section>
   <section class="card"><h3>Heures supplémentaires</h3>
     <label class="check"><input type="checkbox" name="ot" ${p.overtime.enabled ? 'checked' : ''}> Compter les heures supplémentaires</label>
     <label>À partir de<div class="unit"><input name="thr" inputmode="decimal" value="${fr(p.overtime.weeklyThresholdHours)}"><span>h/sem.</span></div></label>
@@ -1640,7 +1645,7 @@ function problems(i) {
   if (!isValidISODate(i.date || '')) p.push('Indiquez la date');
   if (!isValidHHMM(i.start)) p.push('Indiquez l\'heure de début');
   if (!isValidHHMM(i.end)) p.push('Indiquez l\'heure de fin');
-  if (pauseMin(i.breaks) && !whenOf(i.breaks)) p.push('Indiquez si la pause est prise avant ou après 22h');
+  if (!current().breaksPaid && pauseMin(i.breaks) && !whenOf(i.breaks)) p.push('Indiquez si la pause est prise avant ou après 22h');
   return p;
 }
 function verifView() {
@@ -1659,8 +1664,8 @@ function verifView() {
     return `<section class="card v ${attn ? 'attn' : ''}" data-k="${i.key}">
       <div class="vtop"><b>${i.date && isValidISODate(i.date) ? dayLong(i.date) : 'Date ?'}</b>${p ? `<span>${H(p.paidMin)}${p.endsNextDay ? ' · finit le lendemain' : ''}</span>` : ''}<button class="x" data-a="rm" aria-label="Retirer cette journée">✕</button></div>
       <label>Date<input type="date" data-f="date" value="${esc(i.date || '')}"></label><div class="two"><label>Début<input type="time" data-f="start" value="${esc(i.start || '')}"></label><label>Fin<input type="time" data-f="end" value="${esc(i.end || '')}"></label></div>
-      <label>Pause non payée<div class="unit"><input data-f="pause" inputmode="decimal" value="${hoursText(pauseMin(i.breaks))}" placeholder="0"><span>heure(s)</span></div></label>
-      ${pauseMin(i.breaks) ? whenField(`data-f="when" name="w-${i.key}"`, whenOf(i.breaks)) : ''}
+      <label>${current().breaksPaid ? 'Pause <span class="opt">(payée, non déduite)</span>' : 'Pause non payée'}<div class="unit"><input data-f="pause" inputmode="decimal" value="${hoursText(pauseMin(i.breaks))}" placeholder="0"><span>heure(s)</span></div></label>
+      ${pauseMin(i.breaks) && !current().breaksPaid ? whenField(`data-f="when" name="w-${i.key}"`, whenOf(i.breaks)) : ''}
       ${[...pb, ...i.issues.filter(() => !pb.length).map((x) => x.message)].map((x) => `<p class="warnt">• ${esc(x)}</p>`).join('')}
       ${i.issues.length && !pb.length ? `<label class="check"><input type="checkbox" data-f="ok" ${i.ok ? 'checked' : ''}> C'est correct</label>` : ''}
       ${exists ? '<p class="small">Remplacera la journée déjà enregistrée à cette date.</p>' : ''}
@@ -1682,14 +1687,14 @@ V.jour = () => {
   let prev = '';
   if (isValidISODate(e.date) && isValidHHMM(e.start) && isValidHHMM(e.end)) {
     const d = computeDays([{ id: 'p', userId: 'me', date: e.date, start: e.start, end: e.end, breaks: pauseBreaks(e.pause, e.when) }], { params: versions() })[0];
-    prev = `<section class="card"><h3>Résultat</h3>${row('Heures payées', H(d.paidMin), 'big')}${d.nightMin ? row('dont nuit', H(d.nightMin)) : ''}${d.sundayMin ? row('dont dimanche', H(d.sundayMin)) : ''}${d.holidayMin ? row('dont jour férié', H(d.holidayMin)) : ''}${d.endsNextDay ? '<p class="small">Le poste se termine le lendemain.</p>' : ''}${weekLine(e, d)}</section>`;
+    prev = `<section class="card"><h3>Résultat</h3>${row('Heures payées', H(d.paidMin), 'big')}${d.nightMin ? row('dont nuit', H(d.nightMin)) : ''}${d.sundayMin ? row('dont dimanche', H(d.sundayMin)) : ''}${d.holidayMin ? row('dont jour férié', H(d.holidayMin)) : ''}${d.endsNextDay ? '<p class="small">Le poste se termine le lendemain.</p>' : ''}${current().startRoundUpToHour && parseHHMM(e.start) % 60 ? `<p class="small">Compté à partir de ${pad(Math.min(23, Math.floor(parseHHMM(e.start) / 60) + 1))}h00 (heure pleine).</p>` : ''}${weekLine(e, d)}</section>`;
   }
   return `<form class="card" id="f-day"><h3>${isValidISODate(e.date) ? dayLong(e.date) : 'Nouvelle journée'}</h3><p class="small">${e.id ? 'Modifiez les horaires de ce jour.' : 'Indiquez à quelle heure vous avez commencé et fini.'}</p>
     <label>Date<input type="date" name="date" value="${esc(e.date)}"></label>
     <div class="two"><label>Début<input type="time" name="start" value="${esc(e.start)}"></label><label>Fin<input type="time" name="end" value="${esc(e.end)}"></label></div>
     <p class="small">Si la fin est plus tôt que le début (ex. 19:00 → 07:00), le poste finit le lendemain.</p>
-    <label>Pause non payée<span class="hint">En heures : 1, 1h30, 0,5…</span><div class="unit"><input name="pause" inputmode="decimal" value="${hoursText(e.pause)}" placeholder="0"><span>heure(s)</span></div></label>
-    ${e.pause ? whenField('name="when"', e.when) + PAUSE_HELP : ''}
+    <label>${current().breaksPaid ? 'Pause <span class="opt">(payée, non déduite)</span>' : 'Pause non payée'}<span class="hint">En heures : 1, 1h30, 0,5…</span><div class="unit"><input name="pause" inputmode="decimal" value="${hoursText(e.pause)}" placeholder="0"><span>heure(s)</span></div></label>
+    ${e.pause && !current().breaksPaid ? whenField('name="when"', e.when) + PAUSE_HELP : ''}
     <label><span>Note <span class="opt">(facultatif)</span></span><input name="note" value="${esc(e.note || '')}" placeholder="navire, quai…"></label></form>
   ${prev}<button class="btn big" data-a="saveday">Enregistrer</button>${e.others ? `<p class="small center">Il y a ${e.others + 1} postes ce jour-là : celui-ci est le premier.</p>` : ''}${e.id ? '<button class="btn soft" data-a="addsame">Ajouter un 2e poste ce jour</button><button class="btn line danger" data-a="rest">Pas travaillé ce jour (repos)</button>' : ''}<button class="btn line" data-a="home">Annuler</button>`;
 };
@@ -1761,7 +1766,7 @@ document.addEventListener('click', (ev) => {
     saveday: () => {
       readDay(); const e = S.edit;
       if (!isValidISODate(e.date) || !isValidHHMM(e.start) || !isValidHHMM(e.end)) { toast('Indiquez la date, le début et la fin.', true); return; }
-      if (e.pause && !e.when) { toast('Indiquez si la pause est prise avant ou après 22h.', true); return; }
+      if (e.pause && !e.when && !current().breaksPaid) { toast('Indiquez si la pause est prise avant ou après 22h.', true); return; }
       const shift = { id: e.id || uuid(), userId: 'me', date: e.date, start: e.start, end: e.end, breaks: pauseBreaks(e.pause, e.when), note: e.note.trim() || null, source: 'manual' };
       D().shifts = D().shifts.filter((s) => s.id !== shift.id).concat(shift); save();
       S.ym = { y: +e.date.slice(0, 4), m: +e.date.slice(5, 7) };
@@ -1783,7 +1788,8 @@ document.addEventListener('submit', (ev) => {
     const p = defaultPayParams('2000-01-01', cents);
     p.interim.ifmEnabled = p.interim.iccpEnabled = false;
     p.net.contributionsPct = 17.9;
-    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: f.interim.checked, rulesV: 5 };
+    p.premiums.stacking = 'nightCumulative'; p.breaksPaid = true; p.startRoundUpToHour = true;
+    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: f.interim.checked, rulesV: 6 };
     save(); go('mois');
   }
   if (f.id === 'f-slip') {
@@ -1804,6 +1810,7 @@ document.addEventListener('submit', (ev) => {
     p.interim = { ...p.interim, ifmEnabled: false, ifmPct: num(f.ifmPct.value) || 0, iccpEnabled: false, iccpPct: num(f.iccpPct.value) || 0 };
     D().interim = f.interim.checked;
     p.net = { contributionsPct: num(f.contrib.value) || 0, withholdingTaxPct: num(f.pas.value) || 0 };
+    p.breaksPaid = f.paidb.checked; p.startRoundUpToHour = f.round.checked;
     const n = new Date(); const from = `${n.getFullYear()}-${pad(n.getMonth() + 1)}-01`;
     p.validFrom = from;
     const vs = versions().filter((v) => v.validFrom !== from);
@@ -1854,7 +1861,8 @@ async function exportXls() {
 // Heures sup : +25 % de la 36e à la 43e heure de la semaine, +50 % à partir de la 44e.
 // IFM et congés payés : versés en fin de mission, affichés à part. Retenues 17,9 % (bulletin d'octobre 2026).
 function migrate() {
-  const d = store.data; if (!d || d.rulesV === 5) return;
+  const d = store.data; if (!d || d.rulesV === 6) return;
+  for (const p of d.params) { p.breaksPaid = true; p.startRoundUpToHour = true; }
   for (const p of d.params) p.premiums = { ...p.premiums, stacking: 'nightCumulative' };
   if ((d.rulesV || 0) < 4) {
     if (d.interim === undefined) d.interim = d.params.some((p) => p.interim.ifmEnabled || p.interim.iccpEnabled);
@@ -1865,7 +1873,7 @@ function migrate() {
     p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, stacking: 'max' };
     p.overtime = { ...p.overtime, enabled: true, weeklyThresholdHours: 35, tranches: [{ upToHours: 43, ratePct: 125 }, { upToHours: null, ratePct: 150 }], stacking: 'additive' };
   }
-  d.rulesV = 5; store.save();
+  d.rulesV = 6; store.save();
 }
 (async () => { await store.init(); migrate(); S.view = store.data ? 'mois' : 'accueil'; render(); })();
 }
