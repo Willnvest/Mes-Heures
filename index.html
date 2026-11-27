@@ -39,7 +39,7 @@ h1{font-size:36px;line-height:1.05;margin:0;font-weight:800;letter-spacing:-.02e
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.three{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px}
 label{display:flex;flex-direction:column;gap:5px;font-size:14.5px;font-weight:700}
 label.check{flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px;font-size:16px;min-height:44px}label.check .hint{flex-basis:100%;margin-left:34px;margin-top:-8px}
-input,textarea{font:600 16px Manrope,sans-serif;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:11px 12px;min-height:50px;width:100%}
+input,textarea,select{font:600 16px Manrope,sans-serif;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:11px 12px;min-height:50px;width:100%}
 input[type=checkbox]{width:24px;height:24px;min-height:0;accent-color:var(--blue);margin:0}textarea{min-height:190px;resize:vertical;font-weight:500;line-height:1.5}
 .unit{display:flex;align-items:center;gap:8px}.unit span{font-weight:600;color:var(--mut);white-space:nowrap}
 .band{margin:0 -16px;padding:calc(8px + env(safe-area-inset-top)) 18px 18px;background:var(--band);color:#fff;display:flex;flex-direction:column;gap:14px;border-radius:0 0 28px 28px}
@@ -1503,6 +1503,43 @@ function save() { store.save(); }
 /* ====================== Écrans ====================== */
 const V = {};
 
+/* ====================== Agences d'intérim (réglages prédéfinis) ====================== */
+// Pour ajouter une agence : une entrée ici. Les personnes qui ont choisi cette agence et n'ont pas
+// modifié leurs réglages reçoivent automatiquement la nouvelle version (champ « version »).
+const AGENCIES = {
+  accesud: {
+    name: 'Accesud', version: 1, ready: true,
+    note: 'Réglages vérifiés sur un bulletin et un relevé Accesud (octobre 2026).',
+    apply(p) {
+      p.night = { start: '22:00', end: '05:00' };
+      p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 150, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] };
+      p.overtime = { ...p.overtime, enabled: false };
+      p.breaksPaid = false; p.startRoundUpToHour = true;
+      p.interim = { ...p.interim, ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 };
+      p.net = { ...p.net, contributionsPct: 17.9 };
+    },
+  },
+  adecco: { name: 'Adecco', version: 0, ready: false },
+  manpower: { name: 'Manpower', version: 0, ready: false },
+  autre: { name: 'Autre agence', version: 0, ready: false },
+};
+/** Réglages de départ pour une agence pas encore définie : règles courantes, à ajuster dans Réglages. */
+function genericRules(p) {
+  p.night = { start: '22:00', end: '05:00' };
+  p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 100, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] };
+  p.overtime = { ...p.overtime, enabled: true, weeklyThresholdHours: 35, tranches: [{ upToHours: 43, ratePct: 125 }, { upToHours: null, ratePct: 150 }], stacking: 'additive' };
+  p.breaksPaid = false; p.startRoundUpToHour = false;
+  p.interim = { ...p.interim, ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 };
+  p.net = { ...p.net, contributionsPct: 22 };
+}
+/** Applique les règles de l'agence à toutes les versions (le taux horaire de chacun est conservé). */
+function applyAgency(d) {
+  const ag = AGENCIES[d.agency] || AGENCIES.autre;
+  for (const p of d.params) (ag.ready ? ag.apply : genericRules)(p);
+  d.agencyVersion = ag.version; d.custom = false;
+}
+const agencyOptions = (sel) => Object.entries(AGENCIES).map(([k, a]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${a.name}${!a.ready && k !== 'autre' ? ' (réglages en préparation)' : ''}</option>`).join('');
+
 V.accueil = () => {
   const p = defaultPayParams();
   return `<div class="welcome">
@@ -1515,7 +1552,7 @@ V.accueil = () => {
     <h3>Pour commencer</h3>
     <label><span>Votre prénom <span class="opt">(facultatif)</span></span><input name="name" autocomplete="given-name"></label>
     <label>Votre taux horaire brut<span class="hint">Il figure sur votre contrat de mission ou votre bulletin.</span><div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label>
-    <label class="check"><input type="checkbox" name="interim" checked> Je suis intérimaire<span class="hint">Affiche à part la prime de fin de mission (10&nbsp;%) et l'indemnité de congés payés (10&nbsp;%).</span></label>
+    <label>Votre agence d'intérim<span class="hint">L'application applique ses règles de paie. Vous pourrez tout ajuster dans Réglages.</span><select name="agency">${agencyOptions('accesud')}</select></label>
     <button class="btn big">Commencer</button>
     <p class="small">Vos données restent privées : personne d'autre n'y a accès. Tout se modifie ensuite dans Réglages.</p>
   </form>`;
@@ -1620,11 +1657,20 @@ V.reglages = () => {
   const p = current();
   const t1 = p.overtime.tranches[0] || { upToHours: 43, ratePct: 125 }, t2 = p.overtime.tranches[1] || { ratePct: 150 };
   const pct = (name, label, val, hint) => `<label>${label}${hint ? `<span class="hint">${hint}</span>` : ''}<div class="unit"><input name="${name}" inputmode="decimal" value="${fr(val)}"><span>%</span></div></label>`;
-  return `<form id="f-set">
+  const ag = AGENCIES[D().agency] || AGENCIES.autre;
+  return `<section class="card"><h3>Mon agence</h3>
+    <label>Agence d'intérim<select id="agency-sel">${agencyOptions(D().agency || 'autre')}</select></label>
+    <p class="small">${ag.ready ? esc(ag.note) : 'Règles de cette agence pas encore enregistrées : réglages courants, à vérifier avec un bulletin.'}${D().custom ? ' Vous avez modifié les réglages vous-même.' : ''}</p>
+    <button class="btn soft" data-a="applyagency">Appliquer les réglages de cette agence</button></section>
+  <form id="f-set">
   <section class="card"><h3>Moi</h3><label>Prénom<input name="name" value="${esc(D().name || '')}"></label>
     <label>Taux horaire brut<div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label></section>
   <section class="card"><h3>Majorations</h3><p class="small">Pourcentage du taux horaire. 200&nbsp;% = l'heure est payée double. Une heure n'est majorée qu'une fois (la nuit l'emporte sur le dimanche), comme sur le relevé de l'agence.</p>
-    ${pct('sunday', 'Dimanche', p.premiums.sundayPct)}${pct('holiday', 'Jour férié', p.premiums.holidayPct)}${pct('night', 'Nuit', p.premiums.nightPct)}${pct('saturday', 'Samedi', p.premiums.saturdayPct ?? 100, '150 % = payé une fois et demie (100 = pas de majoration).')}
+    ${pct('sunday', 'Dimanche', p.premiums.sundayPct)}${pct('holiday', 'Jour férié', p.premiums.holidayPct)}${pct('night', 'Nuit', p.premiums.nightPct)}<label>Si une heure a plusieurs majorations (ex. nuit + dimanche)<select name="stacking">
+      <option value="max" ${p.premiums.stacking === 'max' || p.premiums.stacking === 'priority' ? 'selected' : ''}>Une seule majoration (la nuit l'emporte)</option>
+      <option value="nightCumulative" ${p.premiums.stacking === 'nightCumulative' ? 'selected' : ''}>La nuit s'ajoute au dimanche / férié</option>
+      <option value="additive" ${p.premiums.stacking === 'additive' ? 'selected' : ''}>Toutes les majorations s'additionnent</option></select></label>
+    ${pct('saturday', 'Samedi', p.premiums.saturdayPct ?? 100, '150 % = payé une fois et demie (100 = pas de majoration).')}
     <div class="two"><label>Nuit à partir de<input type="time" name="nstart" value="${p.night.start}"></label><label>jusqu'à<input type="time" name="nend" value="${p.night.end}"></label></div></section>
   <section class="card"><h3>Comptage des heures</h3>
     <label class="check"><input type="checkbox" name="paidb" ${p.breaksPaid ? 'checked' : ''}> Pauses payées<span class="hint">La pause n'est pas retirée des heures (constaté sur le bulletin d'octobre).</span></label>
@@ -1778,6 +1824,11 @@ document.addEventListener('click', (ev) => {
     },
     addsame: () => { S.edit = { id: null, date: S.edit.date, start: '07:45', end: '19:00', pause: 0, note: '' }; render(); },
     rest: async () => { if (!S.edit.id) { go('mois'); return; } if (!(await ask('Marquer ce jour en repos ?', 'Les horaires de ce jour seront supprimés.', 'Repos', true))) return; D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); toast('Jour passé en repos.'); go('mois'); },
+    applyagency: async () => {
+      const k = $('#agency-sel').value; const ag = AGENCIES[k];
+      if (!(await ask(`Appliquer les réglages ${ag.name} ?`, 'Majorations, heures sup, pauses et retenues seront remplacées. Votre taux horaire est conservé.', 'Appliquer'))) return;
+      D().agency = k; applyAgency(D()); save(); toast(`Réglages ${ag.name} appliqués.`); render();
+    },
     newday: () => { S.edit = { id: null, date: today(), start: '07:45', end: '19:00', pause: 0, note: '' }; go('jour'); },
     editday: () => { const s = D().shifts.find((x) => x.id === ds.id); S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '' }; go('jour'); },
     saveday: () => {
@@ -1803,10 +1854,9 @@ document.addEventListener('submit', (ev) => {
     const cents = Math.round(num(f.rate.value) * 100);
     if (!(cents > 0)) { toast('Indiquez votre taux horaire, ex. 12,31.', true); return; }
     const p = defaultPayParams('2000-01-01', cents);
-    p.interim.ifmEnabled = p.interim.iccpEnabled = false;
-    p.net.contributionsPct = 17.9;
-    p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 150, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] }; p.overtime = { ...p.overtime, enabled: false }; p.breaksPaid = false; p.startRoundUpToHour = true;
-    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: f.interim.checked, rulesV: 7 };
+    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: true, agency: f.agency.value, rulesV: 8 };
+    applyAgency(store.data);
+    if (!AGENCIES[f.agency.value].ready) toast('Réglages courants appliqués : vérifiez-les dans Réglages avec un bulletin.', false);
     save(); go('mois');
   }
   if (f.id === 'f-slip') {
@@ -1820,7 +1870,7 @@ document.addEventListener('submit', (ev) => {
     if (!(cents > 0)) { toast('Taux horaire invalide.', true); return; }
     if (!isValidHHMM(f.nstart.value) || !isValidHHMM(f.nend.value)) { toast('Indiquez les heures de nuit.', true); return; }
     p.hourlyRateCents = cents;
-    p.premiums = { ...p.premiums, sundayPct: num(f.sunday.value) || 100, holidayPct: num(f.holiday.value) || 100, nightPct: num(f.night.value) || 100, saturdayPct: num(f.saturday.value) || 100 };
+    p.premiums = { ...p.premiums, sundayPct: num(f.sunday.value) || 100, holidayPct: num(f.holiday.value) || 100, nightPct: num(f.night.value) || 100, saturdayPct: num(f.saturday.value) || 100, stacking: f.stacking.value, priority: ['night', 'holiday', 'sunday', 'saturday'] };
     p.night = { start: f.nstart.value, end: f.nend.value };
     const up = p.overtime.tranches[0]?.upToHours ?? 43;
     p.overtime = { ...p.overtime, enabled: f.ot.checked, weeklyThresholdHours: num(f.thr.value) || 35, tranches: [{ upToHours: up, ratePct: num(f.t1.value) || 100 }, { upToHours: null, ratePct: num(f.t2.value) || 100 }] };
@@ -1833,6 +1883,7 @@ document.addEventListener('submit', (ev) => {
     const vs = versions().filter((v) => v.validFrom !== from);
     vs.push(p); D().params = vs;
     D().name = f.elements.name.value.trim();
+    D().custom = true;
     save(); toast('Réglages enregistrés.'); render();
   }
 });
@@ -1878,21 +1929,14 @@ async function exportXls() {
 // Heures sup : +25 % de la 36e à la 43e heure de la semaine, +50 % à partir de la 44e.
 // IFM et congés payés : versés en fin de mission, affichés à part. Retenues 17,9 % (bulletin d'octobre 2026).
 function migrate() {
-  const d = store.data; if (!d || d.rulesV === 7) return;
-  const v = d.rulesV || 0;
-  if (v < 4) {
-    if (d.interim === undefined) d.interim = d.params.some((p) => p.interim.ifmEnabled || p.interim.iccpEnabled);
-    for (const p of d.params) { p.interim = { ...p.interim, ifmEnabled: false, iccpEnabled: false }; p.net = { ...p.net, contributionsPct: 17.9 }; }
+  const d = store.data; if (!d) return;
+  if ((d.rulesV || 0) < 8) {
+    if (d.interim === undefined) d.interim = true;
+    d.agency = d.agency || 'accesud'; d.rulesV = 8; applyAgency(d); store.save(); return;
   }
-  // Règles du relevé Accesud (oct. 2026) : nuit 22h-5h ; samedi 150 % ; dimanche, férié, nuit 200 %
-  // (une seule majoration par heure, la nuit l'emporte) ; pas d'autres heures sup ; pause déduite ; début à l'heure pleine.
-  for (const p of d.params) {
-    p.night = { start: '22:00', end: '05:00' };
-    p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 150, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] };
-    p.overtime = { ...p.overtime, enabled: false };
-    p.breaksPaid = false; p.startRoundUpToHour = true;
-  }
-  d.rulesV = 7; store.save();
+  // Mise à jour automatique des règles de l'agence, sauf si la personne a modifié ses réglages.
+  const ag = AGENCIES[d.agency];
+  if (ag && ag.ready && !d.custom && (d.agencyVersion || 0) < ag.version) { applyAgency(d); store.save(); }
 }
 (async () => { await store.init(); migrate(); S.view = store.data ? 'mois' : 'accueil'; render(); })();
 }
