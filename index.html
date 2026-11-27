@@ -336,7 +336,9 @@ function holidaySet(years, enabled, extraDates) {
  *  - Plage de nuit 22:00 → 05:00 : règle indiquée par l'utilisateur (dimanche, férié et nuit payés double).
  *  - Heures supplémentaires : seuil 35 h/semaine, +25 % jusqu'à 43 h puis +50 % (taux
  *    supplétifs art. L3121-36). Un accord peut fixer d'autres taux (au moins 10 %).
- *  - Règle de cumul des majorations : « taux le plus élevé » (pas de cumul nuit + dimanche).
+ *  - Cumul des majorations : une heure de nuit un dimanche reçoit les deux majorations
+ *    (bulletin d'octobre 2026 : heures du dimanche doublées + « Cpl Hrs de nuit »).
+ *    Dimanche + férié le même jour : une seule majoration.
  *  - HS et majorations nuit/dimanche/férié : cumul additif.
  *  - IFM 10 % et ICCP 10 % (art. L1251-32 et L1251-19), ICCP calculée sur une assiette
  *    incluant l'IFM.
@@ -351,7 +353,7 @@ function defaultPayParams(validFrom = '2000-01-01', hourlyRateCents = 1231) {
             nightPct: 200,
             sundayPct: 200,
             holidayPct: 200,
-            stacking: 'max',
+            stacking: 'nightCumulative',
             priority: ['holiday', 'sunday', 'night'],
         },
         night: { start: '22:00', end: '05:00' },
@@ -567,6 +569,20 @@ function premiumBreakdown(f, p) {
         applicable.push(['holiday', p.premiums.holidayPct]);
     if (applicable.length === 0)
         return { pct: 100, parts };
+    if (p.premiums.stacking === 'nightCumulative') {
+        let pct = 100;
+        if (f & F_NIGHT) {
+            parts.night = Math.max(0, p.premiums.nightPct - 100);
+            pct += parts.night;
+        }
+        const day = applicable.filter((a) => a[0] !== 'night');
+        if (day.length) {
+            const best = day.reduce((a, b) => (b[1] > a[1] || (b[1] === a[1] && p.premiums.priority.indexOf(b[0]) < p.premiums.priority.indexOf(a[0])) ? b : a));
+            parts[best[0]] = Math.max(0, best[1] - 100);
+            pct += parts[best[0]];
+        }
+        return { pct, parts };
+    }
     if (p.premiums.stacking === 'additive') {
         let pct = 100;
         for (const [k, r] of applicable) {
@@ -672,18 +688,12 @@ function computeDays(shifts, opts) {
                 r.breakMin++;
             if (f & F_UNPAID_BREAK) {
                 r.unpaidBreakMin++;
-                if (f & F_NR_BREAK && f & F_PREMIUM) {
-                    // La pause enlève l'heure de base, mais la majoration de cette heure reste due.
-                    const { parts } = premiumBreakdown(f, p);
-                    if (f & F_NIGHT)
-                        r.nightMin++;
-                    if (f & F_SUNDAY)
-                        r.sundayMin++;
-                    if (f & F_HOLIDAY)
-                        r.holidayMin++;
+                if (f & F_NR_BREAK && f & F_NIGHT) {
+                    // Pause de nuit : elle enlève l'heure de base, mais la majoration de nuit reste due.
+                    // (Un dimanche ou un férié, la pause n'est pas payée : constaté sur le bulletin d'octobre 2026.)
+                    const { parts } = premiumBreakdown(F_NIGHT, p);
+                    r.nightMin++;
                     nightPctMin += parts.night;
-                    sundayPctMin += parts.sunday;
-                    holidayPctMin += parts.holiday;
                     r.premiumMin++;
                 }
                 continue;
@@ -1534,7 +1544,7 @@ V.mois = () => {
   }).join('')}</section>` : '';
   const split = m.days.length ? `<section class="card"><h3>Répartition du mois</h3>
     ${row('Heures normales', H(t.normalMin))}${row('Heures de nuit', H(t.nightMin))}${row('Heures du dimanche', H(t.sundayMin))}${row('Heures de jours fériés', H(t.holidayMin))}${row('Heures supplémentaires', H(t.overtimeMin))}
-    <p class="small">Une heure faite un dimanche de nuit n'est majorée qu'une seule fois.</p></section>` : '';
+    <p class="small">Une heure de nuit un dimanche ou un jour férié reçoit les deux majorations (comme sur le bulletin). Un dimanche férié n'est doublé qu'une fois.</p></section>` : '';
   // Résumé : heures du jour, de la semaine et du mois
   const n = today(); const isCur = n.startsWith(`${S.ym.y}-${pad(S.ym.m)}`);
   const allW = groupWeeks(all, versions());
@@ -1594,7 +1604,7 @@ V.reglages = () => {
   return `<form id="f-set">
   <section class="card"><h3>Moi</h3><label>Prénom<input name="name" value="${esc(D().name || '')}"></label>
     <label>Taux horaire brut<div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label></section>
-  <section class="card"><h3>Majorations</h3><p class="small">Pourcentage du taux horaire. 200&nbsp;% = l'heure est payée double. Une heure à la fois de nuit et de dimanche (ou férié) reste payée double, pas quadruple.</p>
+  <section class="card"><h3>Majorations</h3><p class="small">Pourcentage du taux horaire. 200&nbsp;% = l'heure est payée double. Une heure de nuit un dimanche reçoit les deux majorations, comme sur le bulletin.</p>
     ${pct('sunday', 'Dimanche', p.premiums.sundayPct)}${pct('holiday', 'Jour férié', p.premiums.holidayPct)}${pct('night', 'Nuit', p.premiums.nightPct)}
     <div class="two"><label>Nuit à partir de<input type="time" name="nstart" value="${p.night.start}"></label><label>jusqu'à<input type="time" name="nend" value="${p.night.end}"></label></div></section>
   <section class="card"><h3>Heures supplémentaires</h3>
@@ -1773,7 +1783,7 @@ document.addEventListener('submit', (ev) => {
     const p = defaultPayParams('2000-01-01', cents);
     p.interim.ifmEnabled = p.interim.iccpEnabled = false;
     p.net.contributionsPct = 17.9;
-    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: f.interim.checked, rulesV: 4 };
+    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: f.interim.checked, rulesV: 5 };
     save(); go('mois');
   }
   if (f.id === 'f-slip') {
@@ -1844,7 +1854,8 @@ async function exportXls() {
 // Heures sup : +25 % de la 36e à la 43e heure de la semaine, +50 % à partir de la 44e.
 // IFM et congés payés : versés en fin de mission, affichés à part. Retenues 17,9 % (bulletin d'octobre 2026).
 function migrate() {
-  const d = store.data; if (!d || d.rulesV === 4) return;
+  const d = store.data; if (!d || d.rulesV === 5) return;
+  for (const p of d.params) p.premiums = { ...p.premiums, stacking: 'nightCumulative' };
   if ((d.rulesV || 0) < 4) {
     if (d.interim === undefined) d.interim = d.params.some((p) => p.interim.ifmEnabled || p.interim.iccpEnabled);
     for (const p of d.params) { p.interim = { ...p.interim, ifmEnabled: false, iccpEnabled: false }; p.net = { ...p.net, contributionsPct: 17.9 }; }
@@ -1854,7 +1865,7 @@ function migrate() {
     p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, stacking: 'max' };
     p.overtime = { ...p.overtime, enabled: true, weeklyThresholdHours: 35, tranches: [{ upToHours: 43, ratePct: 125 }, { upToHours: null, ratePct: 150 }], stacking: 'additive' };
   }
-  d.rulesV = 4; store.save();
+  d.rulesV = 5; store.save();
 }
 (async () => { await store.init(); migrate(); S.view = store.data ? 'mois' : 'accueil'; render(); })();
 }

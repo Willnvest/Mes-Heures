@@ -1,6 +1,6 @@
 // Mise à jour automatique : la page est toujours rechargée depuis Internet quand c'est possible,
 // la copie en cache ne sert que hors connexion.
-const CACHE = 'mes-heures-v2';
+const CACHE = 'mes-heures-v3';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
