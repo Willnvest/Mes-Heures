@@ -431,11 +431,12 @@ function resolveParams(versions, date) {
 const F_NIGHT = 1;
 const F_SUNDAY = 2;
 const F_HOLIDAY = 4;
+const F_SATURDAY = 128;
 const F_UNPAID_BREAK = 8;
 const F_PAID_BREAK = 16;
 const F_OVERLAP = 32;
 const F_NR_BREAK = 64; // pause retirée au taux normal (majorations conservées)
-const F_PREMIUM = F_NIGHT | F_SUNDAY | F_HOLIDAY;
+const F_PREMIUM = F_NIGHT | F_SUNDAY | F_HOLIDAY | F_SATURDAY;
 function inNightWindow(minOfDay, startMin, endMin) {
     if (startMin === endMin)
         return false;
@@ -472,6 +473,8 @@ function expandShift(shift, params, holidays) {
             f |= F_NIGHT;
         if (weekdayOf(lday) === 0)
             f |= F_SUNDAY;
+        if (weekdayOf(lday) === 6 && (params.premiums.saturdayPct ?? 100) > 100)
+            f |= F_SATURDAY;
         if (holidays.has(lday))
             f |= F_HOLIDAY;
         flags[i] = f;
@@ -539,7 +542,7 @@ function expandShift(shift, params, holidays) {
 function emptyTotals() {
     return {
         workedDays: 0, presenceMin: 0, breakMin: 0, paidMin: 0, normalMin: 0, nightMin: 0, sundayMin: 0,
-        holidayMin: 0, premiumMin: 0, overtimeMin: 0, overtimeByTranche: [],
+        holidayMin: 0, saturdayMin: 0, premiumMin: 0, overtimeMin: 0, overtimeByTranche: [],
     };
 }
 function addTotals(acc, d) {
@@ -551,6 +554,7 @@ function addTotals(acc, d) {
     acc.nightMin += d.nightMin;
     acc.sundayMin += d.sundayMin;
     acc.holidayMin += d.holidayMin;
+    acc.saturdayMin += d.saturdayMin ?? 0;
     acc.premiumMin += d.premiumMin;
     acc.overtimeMin += d.overtimeMin;
     d.overtimeByTranche.forEach((v, i) => { acc.overtimeByTranche[i] = (acc.overtimeByTranche[i] ?? 0) + v; });
@@ -561,7 +565,7 @@ function sumTotals(items) {
 }
 /** Multiplicateur (en %) de majoration pour une minute selon la règle de cumul. */
 function premiumBreakdown(f, p) {
-    const parts = { night: 0, sunday: 0, holiday: 0 };
+    const parts = { night: 0, sunday: 0, holiday: 0, saturday: 0 };
     const applicable = [];
     if (f & F_NIGHT)
         applicable.push(['night', p.premiums.nightPct]);
@@ -569,6 +573,8 @@ function premiumBreakdown(f, p) {
         applicable.push(['sunday', p.premiums.sundayPct]);
     if (f & F_HOLIDAY)
         applicable.push(['holiday', p.premiums.holidayPct]);
+    if (f & F_SATURDAY)
+        applicable.push(['saturday', p.premiums.saturdayPct ?? 100]);
     if (applicable.length === 0)
         return { pct: 100, parts };
     if (p.premiums.stacking === 'nightCumulative') {
@@ -674,12 +680,12 @@ function computeDays(shifts, opts) {
             shiftId: e.shift.id, date: e.shift.date, weekday: weekdayOf(e.shift.date),
             start: e.shift.start, end: e.shift.end, endsNextDay: e.endsNextDay,
             presenceMin: 0, breakMin: 0, unpaidBreakMin: 0, paidMin: 0, normalMin: 0, nightMin: 0, sundayMin: 0,
-            holidayMin: 0, premiumMin: 0, overtimeMin: 0, overtimeByTranche: tranches.map(() => 0),
-            basePay: 0, premiumPay: { night: 0, sunday: 0, holiday: 0 }, overtimePay: 0, overtimePayByTranche: tranches.map(() => 0),
+            holidayMin: 0, saturdayMin: 0, premiumMin: 0, overtimeMin: 0, overtimeByTranche: tranches.map(() => 0),
+            basePay: 0, premiumPay: { night: 0, sunday: 0, holiday: 0, saturday: 0 }, overtimePay: 0, overtimePayByTranche: tranches.map(() => 0),
             observations: [...e.observations],
         };
         // Accumulateurs entiers (minutes × %) : aucun cumul d'erreurs d'arrondi.
-        let basePctMin = 0, nightPctMin = 0, sundayPctMin = 0, holidayPctMin = 0, otPctMin = 0;
+        let basePctMin = 0, nightPctMin = 0, sundayPctMin = 0, holidayPctMin = 0, saturdayPctMin = 0, otPctMin = 0;
         const otPctByTranche = tranches.map(() => 0);
         for (let i = 0; i < e.flags.length; i++) {
             const f = e.flags[i];
@@ -701,12 +707,19 @@ function computeDays(shifts, opts) {
                 continue;
             }
             r.paidMin++;
-            if (f & F_NIGHT)
+            const { pct, parts } = premiumBreakdown(f, p);
+            // En règle « taux le plus élevé », une heure n'est classée que dans la catégorie qui l'emporte
+            // (ex. heure de nuit un dimanche : comptée en nuit, comme sur le relevé de l'agence).
+            const exclusive = p.premiums.stacking === 'max' || p.premiums.stacking === 'priority';
+            const won = (k) => !exclusive || parts[k] > 0 || !Object.values(parts).some((v) => v > 0);
+            if (f & F_NIGHT && won('night'))
                 r.nightMin++;
-            if (f & F_SUNDAY)
+            if (f & F_SUNDAY && won('sunday'))
                 r.sundayMin++;
-            if (f & F_HOLIDAY)
+            if (f & F_HOLIDAY && won('holiday'))
                 r.holidayMin++;
+            if (f & F_SATURDAY && won('saturday'))
+                r.saturdayMin++;
             const countsForOT = !(f & F_PAID_BREAK) || weekParams.paidBreaksCountForOvertime;
             let otTranche = -1;
             if (countsForOT) {
@@ -717,8 +730,8 @@ function computeDays(shifts, opts) {
                         otTranche = tranches.length - 1;
                 }
             }
-            const { pct, parts } = premiumBreakdown(f, p);
             basePctMin += 100;
+            saturdayPctMin += parts.saturday;
             nightPctMin += parts.night;
             sundayPctMin += parts.sunday;
             holidayPctMin += parts.holiday;
@@ -736,7 +749,7 @@ function computeDays(shifts, opts) {
         r.normalMin = r.paidMin - r.premiumMin;
         const k = p.hourlyRateCents / 6000; // centimes par (minute × %)
         r.basePay = basePctMin * k;
-        r.premiumPay = { night: nightPctMin * k, sunday: sundayPctMin * k, holiday: holidayPctMin * k };
+        r.premiumPay = { night: nightPctMin * k, sunday: sundayPctMin * k, holiday: holidayPctMin * k, saturday: saturdayPctMin * k };
         r.overtimePay = otPctMin * k;
         r.overtimePayByTranche = otPctByTranche.map((x) => x * k);
         weekCounter.set(weekKey, counter);
@@ -789,9 +802,10 @@ function computePay(days, totals, p) {
     const nightCents = r(sum((d) => d.premiumPay.night));
     const sundayCents = r(sum((d) => d.premiumPay.sunday));
     const holidayCents = r(sum((d) => d.premiumPay.holiday));
+    const saturdayCents = r(sum((d) => d.premiumPay.saturday ?? 0));
     const trancheCents = p.overtime.tranches.map((_, i) => r(sum((d) => d.overtimePayByTranche?.[i] ?? 0)));
     const overtimeCents = trancheCents.reduce((a, b) => a + b, 0);
-    const premiumsCents = nightCents + sundayCents + holidayCents;
+    const premiumsCents = nightCents + sundayCents + holidayCents + saturdayCents;
     lines.push({ code: 'BASE', label: 'Salaire de base', base: `${String(toDecimalHours(totals.paidMin)).replace(".", ",")} h × ${euros(p.hourlyRateCents)}`, amountCents: baseCents });
     if (nightCents)
         lines.push({ code: 'MAJ_NUIT', label: `Majoration nuit (${p.premiums.nightPct} %)`, base: formatDuration(totals.nightMin), amountCents: nightCents });
@@ -799,6 +813,8 @@ function computePay(days, totals, p) {
         lines.push({ code: 'MAJ_DIM', label: `Majoration dimanche (${p.premiums.sundayPct} %)`, base: formatDuration(totals.sundayMin), amountCents: sundayCents });
     if (holidayCents)
         lines.push({ code: 'MAJ_FERIE', label: `Majoration jour férié (${p.premiums.holidayPct} %)`, base: formatDuration(totals.holidayMin), amountCents: holidayCents });
+    if (saturdayCents)
+        lines.push({ code: 'MAJ_SAM', label: `Majoration samedi (${p.premiums.saturdayPct} %)`, base: formatDuration(totals.saturdayMin), amountCents: saturdayCents });
     // Une ligne par tranche d'heures supplémentaires (ex. +25 % de la 36e à la 43e heure, +50 % dès la 44e).
     let fromH = p.overtime.weeklyThresholdHours;
     p.overtime.tranches.forEach((t, i) => {
@@ -1539,14 +1555,14 @@ V.mois = () => {
     <div class="legend"><span><i class="dot n"></i>nuit</span><span><i class="dot s"></i>dimanche / férié</span><span><i class="dot o"></i>heures sup</span></div>
   </section>
   <p class="small center">Touchez un jour pour y mettre vos heures.</p>`;
-  const weeks = m.weeks.length ? `<section class="card"><h3>Heures par semaine</h3><p class="small">Heures sup au-delà de 35 h : +25 % de la 36e à la 43e heure, +50 % à partir de la 44e.</p>${m.weeks.map((w) => {
+  const weeks = m.weeks.length ? `<section class="card"><h3>Heures par semaine</h3>${current().overtime.enabled ? '<p class="small">Heures sup au-delà de 35 h : +25 % de la 36e à la 43e heure, +50 % à partir de la 44e.</p>' : (current().premiums.saturdayPct ?? 100) > 100 ? `<p class="small">Comme sur votre bulletin, les heures du samedi sont payées à ${current().premiums.saturdayPct} %.</p>` : ''}${m.weeks.map((w) => {
     const e = addDays(w.weekStart, 6); const [t1 = 0, t2 = 0] = w.overtimeByTranche;
     const det = w.overtimeMin ? `<small class="warnt">dont ${t1 ? `${H(t1)} à +25 %` : ''}${t1 && t2 ? ' et ' : ''}${t2 ? `${H(t2)} à +50 %` : ''}</small>` : '';
     return row(`Du ${+w.weekStart.slice(8, 10)} au ${+e.slice(8, 10)} ${FR_MONTHS[+e.slice(5, 7) - 1]}${det}`, H(w.paidMin));
   }).join('')}</section>` : '';
   const split = m.days.length ? `<section class="card"><h3>Répartition du mois</h3>
-    ${row('Heures normales', H(t.normalMin))}${row('Heures de nuit', H(t.nightMin))}${row('Heures du dimanche', H(t.sundayMin))}${row('Heures de jours fériés', H(t.holidayMin))}${row('Heures supplémentaires', H(t.overtimeMin))}
-    <p class="small">Une heure de nuit un dimanche ou un jour férié reçoit les deux majorations (comme sur le bulletin). Un dimanche férié n'est doublé qu'une fois.</p></section>` : '';
+    ${row('Heures normales', H(t.normalMin))}${row('Heures de nuit', H(t.nightMin))}${row('Heures du samedi', H(t.saturdayMin || 0))}${row('Heures du dimanche', H(t.sundayMin))}${row('Heures de jours fériés', H(t.holidayMin))}${row('Heures supplémentaires', H(t.overtimeMin))}
+    <p class="small">Chaque heure n'est majorée qu'une fois : une heure de nuit un dimanche compte en heure de nuit, comme sur le relevé de l'agence.</p></section>` : '';
   // Résumé : heures du jour, de la semaine et du mois
   const n = today(); const isCur = n.startsWith(`${S.ym.y}-${pad(S.ym.m)}`);
   const allW = groupWeeks(all, versions());
@@ -1567,6 +1583,7 @@ V.salaire = () => {
     MAJ_NUIT: `Supplément pour les heures entre ${prm.night.start} et ${prm.night.end}.`,
     MAJ_DIM: 'Supplément pour les heures faites le dimanche.',
     MAJ_FERIE: 'Supplément pour les heures faites un jour férié.',
+    MAJ_SAM: 'Les heures du samedi sont payées à 150 % (« Hrs Sup 150% » sur le bulletin).',
     HS1: 'Les 8 premières heures supplémentaires de la semaine (lundi → dimanche).',
     HS2: 'Les heures supplémentaires au-delà de 43 h dans la semaine.',
     IFM: 'Prime de fin de mission, calculée sur tout ce qui précède.',
@@ -1606,8 +1623,8 @@ V.reglages = () => {
   return `<form id="f-set">
   <section class="card"><h3>Moi</h3><label>Prénom<input name="name" value="${esc(D().name || '')}"></label>
     <label>Taux horaire brut<div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label></section>
-  <section class="card"><h3>Majorations</h3><p class="small">Pourcentage du taux horaire. 200&nbsp;% = l'heure est payée double. Une heure de nuit un dimanche reçoit les deux majorations, comme sur le bulletin.</p>
-    ${pct('sunday', 'Dimanche', p.premiums.sundayPct)}${pct('holiday', 'Jour férié', p.premiums.holidayPct)}${pct('night', 'Nuit', p.premiums.nightPct)}
+  <section class="card"><h3>Majorations</h3><p class="small">Pourcentage du taux horaire. 200&nbsp;% = l'heure est payée double. Une heure n'est majorée qu'une fois (la nuit l'emporte sur le dimanche), comme sur le relevé de l'agence.</p>
+    ${pct('sunday', 'Dimanche', p.premiums.sundayPct)}${pct('holiday', 'Jour férié', p.premiums.holidayPct)}${pct('night', 'Nuit', p.premiums.nightPct)}${pct('saturday', 'Samedi', p.premiums.saturdayPct ?? 100, '150 % = payé une fois et demie (100 = pas de majoration).')}
     <div class="two"><label>Nuit à partir de<input type="time" name="nstart" value="${p.night.start}"></label><label>jusqu'à<input type="time" name="nend" value="${p.night.end}"></label></div></section>
   <section class="card"><h3>Comptage des heures</h3>
     <label class="check"><input type="checkbox" name="paidb" ${p.breaksPaid ? 'checked' : ''}> Pauses payées<span class="hint">La pause n'est pas retirée des heures (constaté sur le bulletin d'octobre).</span></label>
@@ -1788,8 +1805,8 @@ document.addEventListener('submit', (ev) => {
     const p = defaultPayParams('2000-01-01', cents);
     p.interim.ifmEnabled = p.interim.iccpEnabled = false;
     p.net.contributionsPct = 17.9;
-    p.premiums.stacking = 'nightCumulative'; p.breaksPaid = true; p.startRoundUpToHour = true;
-    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: f.interim.checked, rulesV: 6 };
+    p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 150, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] }; p.overtime = { ...p.overtime, enabled: false }; p.breaksPaid = false; p.startRoundUpToHour = true;
+    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: f.interim.checked, rulesV: 7 };
     save(); go('mois');
   }
   if (f.id === 'f-slip') {
@@ -1803,7 +1820,7 @@ document.addEventListener('submit', (ev) => {
     if (!(cents > 0)) { toast('Taux horaire invalide.', true); return; }
     if (!isValidHHMM(f.nstart.value) || !isValidHHMM(f.nend.value)) { toast('Indiquez les heures de nuit.', true); return; }
     p.hourlyRateCents = cents;
-    p.premiums = { ...p.premiums, sundayPct: num(f.sunday.value) || 100, holidayPct: num(f.holiday.value) || 100, nightPct: num(f.night.value) || 100 };
+    p.premiums = { ...p.premiums, sundayPct: num(f.sunday.value) || 100, holidayPct: num(f.holiday.value) || 100, nightPct: num(f.night.value) || 100, saturdayPct: num(f.saturday.value) || 100 };
     p.night = { start: f.nstart.value, end: f.nend.value };
     const up = p.overtime.tranches[0]?.upToHours ?? 43;
     p.overtime = { ...p.overtime, enabled: f.ot.checked, weeklyThresholdHours: num(f.thr.value) || 35, tranches: [{ upToHours: up, ratePct: num(f.t1.value) || 100 }, { upToHours: null, ratePct: num(f.t2.value) || 100 }] };
@@ -1861,19 +1878,21 @@ async function exportXls() {
 // Heures sup : +25 % de la 36e à la 43e heure de la semaine, +50 % à partir de la 44e.
 // IFM et congés payés : versés en fin de mission, affichés à part. Retenues 17,9 % (bulletin d'octobre 2026).
 function migrate() {
-  const d = store.data; if (!d || d.rulesV === 6) return;
-  for (const p of d.params) { p.breaksPaid = true; p.startRoundUpToHour = true; }
-  for (const p of d.params) p.premiums = { ...p.premiums, stacking: 'nightCumulative' };
-  if ((d.rulesV || 0) < 4) {
+  const d = store.data; if (!d || d.rulesV === 7) return;
+  const v = d.rulesV || 0;
+  if (v < 4) {
     if (d.interim === undefined) d.interim = d.params.some((p) => p.interim.ifmEnabled || p.interim.iccpEnabled);
     for (const p of d.params) { p.interim = { ...p.interim, ifmEnabled: false, iccpEnabled: false }; p.net = { ...p.net, contributionsPct: 17.9 }; }
   }
-  if ((d.rulesV || 0) < 3) for (const p of d.params) {
+  // Règles du relevé Accesud (oct. 2026) : nuit 22h-5h ; samedi 150 % ; dimanche, férié, nuit 200 %
+  // (une seule majoration par heure, la nuit l'emporte) ; pas d'autres heures sup ; pause déduite ; début à l'heure pleine.
+  for (const p of d.params) {
     p.night = { start: '22:00', end: '05:00' };
-    p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, stacking: 'max' };
-    p.overtime = { ...p.overtime, enabled: true, weeklyThresholdHours: 35, tranches: [{ upToHours: 43, ratePct: 125 }, { upToHours: null, ratePct: 150 }], stacking: 'additive' };
+    p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 150, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] };
+    p.overtime = { ...p.overtime, enabled: false };
+    p.breaksPaid = false; p.startRoundUpToHour = true;
   }
-  d.rulesV = 6; store.save();
+  d.rulesV = 7; store.save();
 }
 (async () => { await store.init(); migrate(); S.view = store.data ? 'mois' : 'accueil'; render(); })();
 }
