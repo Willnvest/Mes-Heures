@@ -82,6 +82,9 @@ input[type=checkbox]{width:24px;height:24px;min-height:0;accent-color:var(--blue
 .when{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.when legend{font-size:14.5px;font-weight:700;padding:0;margin-bottom:6px;width:100%}
 label.radio{flex-direction:row;align-items:center;gap:8px;font-size:16px;min-height:44px;background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:0 14px}
 label.radio:has(input:checked){border-color:var(--blue);color:var(--blue)}input[type=radio]{width:20px;height:20px;min-height:0;margin:0;accent-color:var(--blue)}
+select{appearance:auto}
+.seg3{display:flex;background:var(--soft);border-radius:12px;padding:3px}.seg3 button{flex:1;border:0;background:none;min-height:44px;border-radius:9px;font:700 15px Manrope,sans-serif;color:var(--ink);cursor:pointer}.seg3 button.on{background:var(--card);color:var(--blue)}
+details summary{cursor:pointer;padding:6px 0}
 #install{position:fixed;left:12px;right:12px;bottom:calc(74px + env(safe-area-inset-bottom));z-index:8;max-width:576px;margin:0 auto;background:var(--blue);color:#fff;border-radius:18px;padding:14px;display:none;gap:10px;align-items:center;box-shadow:0 8px 24px rgb(0 0 0/.25)}
 #install.show{display:flex}#install p{flex:1;margin:0;font-weight:700;font-size:15px}#install button{border:0;border-radius:12px;min-height:46px;padding:0 16px;font:800 15px Manrope,sans-serif;cursor:pointer}
 #install .go{background:#fff;color:var(--blue)}#install .no{background:transparent;color:#fff;opacity:.8;padding:0 8px}
@@ -1609,7 +1612,8 @@ V.mois = () => {
     ? [['Aujourd\'hui', H(dayMin), ''], ['Semaine', H(wk?.paidMin ?? 0), wk?.overtimeMin ? `dont ${H(wk.overtimeMin)} sup.` : 'sur 35 h'], ['Mois', H(t.paidMin), `${t.workedDays} jour${t.workedDays > 1 ? 's' : ''}`]]
     : [['Par jour', t.workedDays ? H(Math.round(t.paidMin / t.workedDays)) : '0h00', 'en moyenne'], ['Par semaine', m.weeks.length ? H(Math.round(t.paidMin / m.weeks.length)) : '0h00', 'en moyenne'], ['Mois', H(t.paidMin), `${t.workedDays} jour${t.workedDays > 1 ? 's' : ''}`]];
   const summary = `<section class="tiles">${tiles.map(([k, v, s]) => `<div><span>${k}</span><b>${v}</b>${s ? `<small>${s}</small>` : ''}</div>`).join('')}</section>`;
-  return head + summary + cal + actions + weeks + split;
+  const dl = `<button class="btn line" data-a="releve">⤓ Télécharger mon relevé d'heures</button>`;
+  return head + summary + cal + actions + dl + weeks + split;
 };
 const row = (k, v, cls = '') => `<div class="row ${cls}"><span>${k}</span><b>${v}</b></div>`;
 
@@ -1764,7 +1768,7 @@ V.jour = () => {
 
 /* ====================== Affichage ====================== */
 const TABS = [['mois', 'Mes heures', '<path d="M4 6h16M4 12h16M4 18h10"/>'], ['salaire', 'Mon salaire', '<path d="M12 3v18M16.5 7.5c-1-1.3-2.6-2-4.5-2-2.5 0-4.5 1.3-4.5 3.2 0 4.3 9 2.3 9 6.6 0 1.9-2 3.2-4.5 3.2-2 0-3.6-.8-4.5-2.1"/>'], ['reglages', 'Réglages', '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>']];
-const TITLES = { coller: 'Coller mon planning', jour: 'Mes heures du jour' };
+const TITLES = { coller: 'Coller mon planning', jour: 'Mes heures du jour', releve: 'Télécharger mon relevé' };
 function render() {
   if (!D()) S.view = 'accueil';
   $('#main').innerHTML = V[S.view]();
@@ -1841,6 +1845,10 @@ document.addEventListener('click', (ev) => {
       toast('Journée enregistrée.'); go('mois');
     },
     delday: async () => { if (!(await ask('Supprimer cette journée ?', dayLong(S.edit.date), 'Supprimer', true))) return; D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); toast('Journée supprimée.'); go('mois'); },
+    releve: () => { S.rk = S.rk || 'mois'; S.rd = `${S.ym.y}-${pad(S.ym.m)}-01`; go('releve'); },
+    rkind: () => { S.rk = ds.v; if (ds.v !== 'mois' && S.rd.endsWith('-01') && S.ym.y === new Date().getFullYear() && S.ym.m === new Date().getMonth() + 1) S.rd = today(); render(); },
+    rpdf: () => releveDownload('pdf'),
+    rxlsx: () => releveDownload('xlsx'),
     pdf: () => exportPdf(),
     xlsx: () => exportXls(),
     wipe: async () => { if (!(await ask('Effacer toutes vos données ?', 'Vos journées, réglages et montants seront supprimés définitivement.', 'Tout effacer', true))) return; store.data = null; await store.flush(); try { localStorage.removeItem(LS); } catch (e) {} go('accueil'); },
@@ -1898,8 +1906,94 @@ document.addEventListener('change', (ev) => {
     else { it[f] = el.value || null; const clear = { date: ['date'], start: ['start', 'general'], end: ['end', 'general'] }[f] || []; it.issues = it.issues.filter((x) => !clear.includes(x.field)); }
     render(); return;
   }
+  if (el.id === 'rdate' && el.value) { S.rd = el.value.length === 7 ? el.value + '-01' : el.value; render(); return; }
   if (el.form?.id === 'f-day') { readDay(); render(); }
 });
+
+
+/* ====================== Relevé d'heures à télécharger (sans taux ni salaire) ====================== */
+function releveRange(kind, date) {
+  if (kind === 'jour') return { from: date, to: date, title: `Relevé d'heures du ${dayLong(date).toLowerCase()} ${date.slice(0, 4)}`, file: `releve-heures-${date}` };
+  if (kind === 'semaine') { const m = mondayOf(date), e = addDays(m, 6); return { from: m, to: e, title: `Relevé d'heures — semaine du ${formatDateFR(m)} au ${formatDateFR(e)}`, file: `releve-heures-semaine-${m}` }; }
+  const y = +date.slice(0, 4), mo = +date.slice(5, 7);
+  return { from: `${y}-${pad(mo)}-01`, to: `${y}-${pad(mo)}-${pad(daysInMonth(y, mo))}`, title: `Relevé d'heures — ${monthLabel(y, mo)}`, file: `releve-heures-${y}-${pad(mo)}` };
+}
+function releveData(kind, date) {
+  const r = releveRange(kind, date);
+  const prm = current();
+  const days = computeDays(D().shifts.filter((s) => s.date >= r.from && s.date <= r.to), { params: versions() });
+  const years = [...new Set([+r.from.slice(0, 4), +r.to.slice(0, 4)])];
+  const hol = holidaySet(years, prm.holidays.enabled, prm.holidays.extraDates);
+  const notes = Object.fromEntries(D().shifts.map((s) => [s.id, s]));
+  const rows = []; const tot = { paid: 0, night: 0, sun: 0, hol: 0, days: 0 };
+  let week = null; let wk = { paid: 0, night: 0, sun: 0, hol: 0 };
+  const flush = () => { if (kind === 'mois' && week) rows.push({ week: true, label: `Total semaine du ${formatDateFR(week).slice(0, 5)}`, ...wk }); wk = { paid: 0, night: 0, sun: 0, hol: 0 }; };
+  for (let d = r.from; d <= r.to; d = addDays(d, 1)) {
+    if (kind === 'mois' && mondayOf(d) !== week) { if (week) flush(); week = mondayOf(d); }
+    const list = days.filter((x) => x.date === d);
+    const hname = hol.get(dayNumber(d));
+    if (!list.length) { rows.push({ date: d, rest: true, obs: [weekdayOf(d) === 0 && 'dimanche', hname].filter(Boolean).join(' · ') }); continue; }
+    for (const x of list) {
+      const s = notes[x.shiftId];
+      const obs = [weekdayOf(d) === 0 && 'dimanche', hname && `férié : ${hname}`, x.endsNextDay && 'fin le lendemain', s?.note].filter(Boolean).join(' · ');
+      rows.push({ date: d, start: s.start, end: s.end, pause: x.unpaidBreakMin, paid: x.paidMin, night: x.nightMin, sun: x.sundayMin, hol: x.holidayMin, obs });
+      for (const o of [tot, wk]) { o.paid += x.paidMin; o.night += x.nightMin; o.sun += x.sundayMin; o.hol += x.holidayMin; }
+      tot.days++;
+    }
+  }
+  flush();
+  const rules = [`Heures de nuit : ${prm.night.start.replace(':', 'h')} à ${prm.night.end.replace(':', 'h')}.`, prm.startRoundUpToHour ? 'Début compté à partir de l\'heure pleine (ex. 7h45 → 8h00).' : '', prm.breaksPaid ? 'Pauses payées (non déduites).' : 'Pauses déduites.'].filter(Boolean).join(' ');
+  return { ...r, rows, tot, rules };
+}
+const HD = (m) => (m ? H(m) : '');
+V.releve = () => {
+  const k = S.rk || 'mois'; const date = S.rd || `${S.ym.y}-${pad(S.ym.m)}-01`;
+  const data = releveData(k, date);
+  const preview = data.rows.filter((r) => !r.rest && !r.week).slice(0, 40).map((r) => `<div class="ln"><div><b>${dayShort(r.date)}/${r.date.slice(5, 7)} · ${r.start} → ${r.end}</b><small>${[r.night && `nuit ${H(r.night)}`, r.sun && `dimanche ${H(r.sun)}`, r.hol && `férié ${H(r.hol)}`, r.pause && `pause ${H(r.pause)}`].filter(Boolean).join(' · ')}</small></div><b>${H(r.paid)}</b></div>`).join('');
+  return `<section class="card"><h3>Quelle période ?</h3>
+    <div class="seg3">${[['jour', 'Un jour'], ['semaine', 'Une semaine'], ['mois', 'Un mois']].map(([v, l]) => `<button class="${k === v ? 'on' : ''}" data-a="rkind" data-v="${v}">${l}</button>`).join('')}</div>
+    ${k === 'mois' ? `<label>Mois<input type="month" id="rdate" value="${date.slice(0, 7)}"></label>` : `<label>${k === 'jour' ? 'Jour' : 'Un jour de la semaine'}<input type="date" id="rdate" value="${date}"></label>`}
+    <p class="small">${esc(data.title)}</p></section>
+  <section class="card"><h3>Contenu</h3>
+    <p class="small">Chaque journée avec ses heures de début et de fin, la pause, le total, et le détail des heures de nuit, de dimanche et de jours fériés. Aucun taux horaire ni montant n'y figure.</p>
+    ${row('Journées travaillées', String(data.tot.days))}${row('Heures', H(data.tot.paid))}${row('dont nuit', H(data.tot.night))}${row('dont dimanche', H(data.tot.sun))}${row('dont jours fériés', H(data.tot.hol))}
+    ${preview ? `<details><summary class="small">Voir le détail</summary>${preview}</details>` : '<p class="small">Aucune journée sur cette période.</p>'}</section>
+  <div class="two"><button class="btn" data-a="rpdf">Télécharger en PDF</button><button class="btn soft" data-a="rxlsx">Télécharger en Excel</button></div>
+  <button class="btn line" data-a="home">Retour</button>`;
+};
+async function releveDownload(fmt) {
+  const k = S.rk || 'mois'; const date = S.rd || `${S.ym.y}-${pad(S.ym.m)}-01`;
+  const data = releveData(k, date);
+  const who = [D().name, (AGENCIES[D().agency] || {}).name].filter(Boolean).join(' · ');
+  const head = ['Date', 'Jour', 'Début', 'Fin', 'Pause', 'Heures', 'dont nuit', 'dont dimanche', 'dont férié', 'Observations'];
+  const body = data.rows.map((r) => r.week ? [r.label, '', '', '', '', H(r.paid), HD(r.night), HD(r.sun), HD(r.hol), '']
+    : r.rest ? [formatDateFR(r.date), FR_WEEKDAYS_SHORT[weekdayOf(r.date)], '', '', '', '', '', '', '', r.obs ? `repos · ${r.obs}` : 'repos']
+      : [formatDateFR(r.date), FR_WEEKDAYS_SHORT[weekdayOf(r.date)], r.start.replace(':', 'h'), r.end.replace(':', 'h'), HD(r.pause), H(r.paid), HD(r.night), HD(r.sun), HD(r.hol), r.obs]);
+  const total = ['TOTAL', `${data.tot.days} j`, '', '', '', H(data.tot.paid), HD(data.tot.night), HD(data.tot.sun), HD(data.tot.hol), ''];
+  if (fmt === 'xlsx') {
+    if (!window.XLSX) { toast('Export indisponible pour le moment (connexion ?).', true); return; }
+    const ws = XLSX.utils.aoa_to_sheet([[data.title], [who], [], head, ...body, total, [], [data.rules], ['Relevé établi par le salarié.']]);
+    ws['!cols'] = [18, 6, 7, 7, 7, 8, 9, 12, 9, 40].map((w) => ({ wch: w }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Relevé');
+    await download(data.file + '.xlsx', new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    return;
+  }
+  if (!window.jspdf) { toast('Export indisponible pour le moment (connexion ?).', true); return; }
+  const doc = new jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  doc.setFontSize(14); doc.text(data.title, 12, 14);
+  doc.setFontSize(9); if (who) doc.text(who, 12, 20);
+  doc.autoTable({ startY: 24, head: [head], body: [...body, total], styles: { fontSize: 8, cellPadding: 1.3 }, headStyles: { fillColor: [20, 54, 92] }, columnStyles: { 9: { cellWidth: 70 } },
+    didParseCell: (c) => {
+      if (c.section !== 'body') return;
+      const r = data.rows[c.row.index];
+      if (!r) { c.cell.styles.fillColor = [20, 54, 92]; c.cell.styles.textColor = 255; c.cell.styles.fontStyle = 'bold'; return; }
+      if (r.week) { c.cell.styles.fillColor = [226, 234, 242]; c.cell.styles.fontStyle = 'bold'; }
+      else if (r.rest) c.cell.styles.textColor = 150;
+      else if (r.sun || r.hol) c.cell.styles.fillColor = [255, 241, 226];
+    } });
+  doc.setFontSize(8); doc.text(doc.splitTextToSize(data.rules + ' Relevé établi par le salarié.', 270), 12, doc.lastAutoTable.finalY + 6);
+  await download(data.file + '.pdf', doc.output('blob'));
+}
 
 /* ====================== Exports ====================== */
 async function exportPdf() {
