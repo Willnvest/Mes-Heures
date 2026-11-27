@@ -1,0 +1,1885 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mes heures</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#14365C">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mes heures">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: simple, direct, rassurant — un outil qu'on ouvre en deux secondes sur le quai
+   IDEA: la fiche de paie de poche : un bandeau de chiffres, puis la liste des journées
+   PICTURE: le bandeau bleu du mois avec les heures et le salaire en grand
+   COLOUR and TYPE: bleu port profond, blanc, orange balise pour ce qui demande attention ; Manrope
+   LAYOUT: une seule colonne, 3 onglets en bas, gros boutons */
+:root{color-scheme:light dark;--bg:light-dark(#EEF2F6,#0B1520);--card:light-dark(#fff,#142334);--soft:light-dark(#E3EAF2,#1C3047);--line:light-dark(#D6DEE8,#26384D);--ink:light-dark(#0E2236,#EDF2F7);--mut:light-dark(#5C6D80,#9DAEC1);--blue:light-dark(#14548F,#4E9BE6);--band:light-dark(#14365C,#10283F);--org:light-dark(#C25E00,#FF9F43);--orgbg:light-dark(#FFF1E2,#3A2410);--green:light-dark(#18794E,#4CC38A);--red:light-dark(#C62828,#FF6B6B)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,-apple-system,Roboto,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+#top[hidden]{display:none}#top{position:sticky;top:0;z-index:5;margin:0;background:var(--card);border-bottom:1px solid var(--line);padding:calc(10px + env(safe-area-inset-top)) 12px 10px;font-size:18px;font-weight:800;display:flex;align-items:center;gap:6px}
+.back{width:44px;height:44px;border:0;background:none;color:var(--blue);font-size:30px;line-height:1;cursor:pointer}
+#main{max-width:600px;margin:0 auto;padding:0 16px calc(100px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
+body:not([data-view=mois]) #main{padding-top:16px}
+h1{font-size:36px;line-height:1.05;margin:0;font-weight:800;letter-spacing:-.02em}h3{font-size:18px;margin:0;font-weight:800}p{margin:0}
+.small{font-size:14px;color:var(--mut)}.center{text-align:center}.opt{font-weight:500;color:var(--mut)}
+.hint{display:block;font-weight:500;font-size:13.5px;color:var(--mut)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:12px}
+.card.attn{border:2px solid var(--org);background:linear-gradient(var(--orgbg),var(--card) 70px)}
+.btn{appearance:none;border:0;border-radius:14px;min-height:52px;padding:12px 18px;background:var(--blue);color:#fff;font:700 16.5px Manrope,sans-serif;cursor:pointer;width:100%}
+.btn.big{min-height:60px;font-size:18px}.btn.soft{background:var(--soft);color:var(--blue)}.btn.line{background:transparent;color:var(--blue);border:1.5px solid var(--line)}.btn.red{background:var(--red)}.btn.danger{color:var(--red)}
+.btn:disabled{opacity:.4}.btn:active{transform:scale(.99)}
+:focus-visible{outline:3px solid var(--org);outline-offset:2px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.three{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px}
+label{display:flex;flex-direction:column;gap:5px;font-size:14.5px;font-weight:700}
+label.check{flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px;font-size:16px;min-height:44px}label.check .hint{flex-basis:100%;margin-left:34px;margin-top:-8px}
+input,textarea{font:600 16px Manrope,sans-serif;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:11px 12px;min-height:50px;width:100%}
+input[type=checkbox]{width:24px;height:24px;min-height:0;accent-color:var(--blue);margin:0}textarea{min-height:190px;resize:vertical;font-weight:500;line-height:1.5}
+.unit{display:flex;align-items:center;gap:8px}.unit span{font-weight:600;color:var(--mut);white-space:nowrap}
+.band{margin:0 -16px;padding:calc(8px + env(safe-area-inset-top)) 18px 18px;background:var(--band);color:#fff;display:flex;flex-direction:column;gap:14px;border-radius:0 0 28px 28px}
+.mnav{display:flex;align-items:center;justify-content:space-between;font-weight:800;font-size:18px}.arrow{width:48px;height:48px;border:0;background:rgb(255 255 255/.12);color:#fff;font-size:28px;border-radius:14px;cursor:pointer;line-height:1}
+.mnav.plain .arrow{background:var(--soft);color:var(--blue)}
+.hours b{display:block;font-size:clamp(38px,11vw,50px);font-weight:800;line-height:1;letter-spacing:-.03em}.hours span{opacity:.8;font-weight:600}
+.money{display:grid;grid-template-columns:1fr 1fr;gap:10px}.money div{background:rgb(255 255 255/.1);border-radius:16px;padding:12px 14px}.money span{display:block;font-size:13.5px;opacity:.8}.money b{font-size:clamp(19px,5.6vw,24px);white-space:nowrap}
+.actions{display:flex;flex-direction:column;gap:10px;margin-top:4px}
+.empty{text-align:center;padding:28px 12px;display:flex;flex-direction:column;gap:8px}.empty p{color:var(--mut)}
+.week{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:6px 16px 10px}
+.whead{display:flex;justify-content:space-between;padding:10px 0;font-weight:800}.whead span{color:var(--mut);font-weight:700}
+.tag.ot{font-size:13.5px;color:var(--org);font-weight:700;margin:-4px 0 4px}
+.day{display:grid;grid-template-columns:64px 1fr auto;align-items:baseline;gap:2px 8px;width:100%;background:none;border:0;border-top:1px solid var(--line);padding:12px 0;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.day .dn{font-weight:800}.day .dt{font-weight:600}.day .dt small{color:var(--mut);font-weight:600}.day b{font-size:17px}
+.tags{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:6px}.tags i{font-style:normal;font-size:12.5px;font-weight:700;background:var(--soft);color:var(--blue);padding:2px 9px;border-radius:99px}
+.row{display:flex;justify-content:space-between;gap:12px}.row span{color:var(--mut);font-weight:600}.row b{white-space:nowrap}.row.big b{font-size:22px}
+.total{gap:2px}.total span{color:var(--mut);font-weight:600}.total b{font-size:32px;font-weight:800;margin-bottom:8px}.green{color:var(--green)}
+.ln{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.ln>div{display:flex;flex-direction:column;flex:1}.ln small{color:var(--mut);font-size:13.5px}.ln>b{white-space:nowrap}
+.ln.sum{border-top:2px solid var(--ink)}.ln.sum b{font-size:17px}
+.ok{color:var(--green);font-weight:700}.warn,.warnt{color:var(--org);font-weight:700;font-size:14.5px}
+.vtop{display:flex;align-items:center;gap:10px}.vtop b{flex:1}.vtop span{color:var(--mut);font-weight:700;font-size:14px}
+.x{width:40px;height:40px;border:0;border-radius:12px;background:var(--soft);color:var(--mut);font-size:16px;cursor:pointer;flex:none}
+.vrow{display:flex;align-items:center;gap:10px;padding:6px 6px 6px 16px;background:var(--card);border:1px dashed var(--line);border-radius:16px;color:var(--mut);font-weight:600}.vrow span:first-child{flex:1}
+.welcome{padding:calc(28px + env(safe-area-inset-top)) 4px 4px;display:flex;flex-direction:column;gap:14px}.mark svg{width:60px;height:60px}.lead{font-size:18px;color:var(--mut);font-weight:600}
+.steps{margin:0;padding:0;list-style:none;counter-reset:s;display:flex;flex-direction:column;gap:10px}.steps li{counter-increment:s;display:grid;grid-template-columns:34px 1fr;gap:10px;align-items:start}
+.steps li::before{content:counter(s);width:30px;height:30px;border-radius:99px;background:var(--blue);color:#fff;font-weight:800;display:grid;place-items:center}
+#f-set{display:flex;flex-direction:column;gap:12px}
+.cal{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:10px 6px 12px}
+.dow,.grid7{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.dow{text-align:center;font-size:12.5px;font-weight:800;color:var(--mut);padding:2px 0 6px}
+.cell{min-height:64px;border:1.5px solid transparent;background:var(--bg);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:5px 1px 4px;font:inherit;color:var(--ink);cursor:pointer;transition:transform .12s}
+.cell:active{transform:scale(.94)}.cell .num{font-weight:800;font-size:15px;line-height:1.2}.cell.red .num{color:var(--org)}
+.cell b{font-size:12.5px;white-space:nowrap;color:var(--blue)}.cell em{font-style:normal;color:var(--mut);opacity:.45;font-size:18px;line-height:1}
+.cell.work{background:light-dark(#E1ECF8,#173353);border-color:light-dark(#9DBFE3,#2F5D8C)}
+.cell.out{opacity:.35}.cell.today{border-color:var(--org)}
+.dots{display:flex;gap:3px;height:6px}.dot{display:inline-block;width:7px;height:7px;border-radius:99px}.dot.n{background:light-dark(#5B4BC4,#A99BFF)}.dot.s{background:var(--org)}.dot.o{background:var(--red)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;font-size:12.5px;font-weight:600;color:var(--mut);padding-top:10px}.legend span{display:flex;align-items:center;gap:5px}
+.row small{display:block}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.tiles div{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 12px}.tiles span{display:block;font-size:13px;font-weight:700;color:var(--mut)}.tiles b{display:block;font-size:clamp(18px,5.4vw,22px);font-weight:800;white-space:nowrap}.tiles small{color:var(--mut);font-size:12px;font-weight:600}
+.when{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.when legend{font-size:14.5px;font-weight:700;padding:0;margin-bottom:6px;width:100%}
+label.radio{flex-direction:row;align-items:center;gap:8px;font-size:16px;min-height:44px;background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:0 14px}
+label.radio:has(input:checked){border-color:var(--blue);color:var(--blue)}input[type=radio]{width:20px;height:20px;min-height:0;margin:0;accent-color:var(--blue)}
+#install{position:fixed;left:12px;right:12px;bottom:calc(74px + env(safe-area-inset-bottom));z-index:8;max-width:576px;margin:0 auto;background:var(--blue);color:#fff;border-radius:18px;padding:14px;display:none;gap:10px;align-items:center;box-shadow:0 8px 24px rgb(0 0 0/.25)}
+#install.show{display:flex}#install p{flex:1;margin:0;font-weight:700;font-size:15px}#install button{border:0;border-radius:12px;min-height:46px;padding:0 16px;font:800 15px Manrope,sans-serif;cursor:pointer}
+#install .go{background:#fff;color:var(--blue)}#install .no{background:transparent;color:#fff;opacity:.8;padding:0 8px}
+#tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}#tabs:empty{display:none}
+#tabs button{flex:1;border:0;background:none;min-height:62px;padding:8px 4px;font:700 12.5px Manrope,sans-serif;color:var(--mut);display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}
+#tabs svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}#tabs button.on{color:var(--blue)}
+#toast{pointer-events:none;position:fixed;left:16px;right:16px;bottom:calc(80px + env(safe-area-inset-bottom));z-index:9;max-width:560px;margin:0 auto;background:var(--ink);color:var(--bg);padding:14px 16px;border-radius:14px;font-weight:700;opacity:0;visibility:hidden;transform:translateY(12px);transition:.25s}
+#toast.show{opacity:1;visibility:visible;transform:none}#toast.bad{background:var(--org);color:#fff}
+#modal{position:fixed;inset:0;z-index:10;background:rgb(0 0 0/.45);display:none;align-items:flex-end;justify-content:center}#modal.show{display:flex}
+.sheet{background:var(--card);border-radius:22px 22px 0 0;padding:22px 16px calc(22px + env(safe-area-inset-bottom));width:100%;max-width:600px;display:flex;flex-direction:column;gap:12px}.sheet p{color:var(--mut)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<h2 id="top" hidden></h2>
+<main id="main"><p class="small center" style="padding:60px 0">Chargement…</p></main>
+<nav id="tabs"></nav>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="modal"></div>
+<div id="install" role="dialog" aria-label="Installer l'application"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script>
+const LOGO = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="18" fill="#14365C"/><circle cx="32" cy="34" r="17" fill="none" stroke="#fff" stroke-width="4"/><path d="M32 23v11l7 5" fill="none" stroke="#FF9F43" stroke-width="4" stroke-linecap="round"/><path d="M27 9h10" stroke="#fff" stroke-width="4" stroke-linecap="round"/></svg>';
+const MIN_PER_DAY = 1440;
+/** 'YYYY-MM-DD' → nombre de jours depuis 1970-01-01 (calendrier civil, sans fuseau). */
+function dayNumber(date) {
+    const [y, m, d] = parseISODate(date);
+    return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+}
+function fromDayNumber(n) {
+    const dt = new Date(n * 86400000);
+    return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+function parseISODate(date) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+    if (!m)
+        throw new Error(`Date invalide : ${date}`);
+    const y = +m[1], mo = +m[2], d = +m[3];
+    if (mo < 1 || mo > 12 || d < 1 || d > daysInMonth(y, mo))
+        throw new Error(`Date invalide : ${date}`);
+    return [y, mo, d];
+}
+function isValidISODate(date) {
+    try {
+        parseISODate(date);
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+function daysInMonth(year, month) {
+    return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+/** 0 = dimanche … 6 = samedi. */
+function weekdayOf(date) {
+    const n = typeof date === 'number' ? date : dayNumber(date);
+    return ((n % 7) + 7 + 4) % 7; // 1970-01-01 était un jeudi
+}
+/** Lundi de la semaine (calendrier français, lundi → dimanche). */
+function mondayOf(date) {
+    const n = dayNumber(date);
+    const wd = weekdayOf(n);
+    return fromDayNumber(n - ((wd + 6) % 7));
+}
+function addDays(date, days) {
+    return fromDayNumber(dayNumber(date) + days);
+}
+function parseHHMM(t) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(t);
+    if (!m)
+        throw new Error(`Heure invalide : ${t}`);
+    const h = +m[1], mi = +m[2];
+    if (h > 24 || mi > 59 || (h === 24 && mi !== 0))
+        throw new Error(`Heure invalide : ${t}`);
+    return h * 60 + mi;
+}
+function isValidHHMM(t) {
+    if (!t)
+        return false;
+    try {
+        parseHHMM(t);
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+function toHHMM(min) {
+    const m = ((min % MIN_PER_DAY) + MIN_PER_DAY) % MIN_PER_DAY;
+    return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+}
+function pad(n) {
+    return n < 10 ? `0${n}` : `${n}`;
+}
+/** Durée en minutes → '11h15'. */
+function formatDuration(min) {
+    const sign = min < 0 ? '-' : '';
+    const a = Math.abs(Math.round(min));
+    return `${sign}${Math.floor(a / 60)}h${pad(a % 60)}`;
+}
+/** Minutes → heures décimales arrondies à 2 décimales (ex. 675 → 11.25). */
+function toDecimalHours(min) {
+    return Math.round((min / 60) * 100) / 100;
+}
+// ---------------------------------------------------------------------------
+// Fuseau Europe/Paris (CET/CEST) — règles UE : heure d'été du dernier dimanche
+// de mars 01:00 UTC au dernier dimanche d'octobre 01:00 UTC.
+// ---------------------------------------------------------------------------
+function lastSundayDayNumber(year, month) {
+    const last = dayNumber(`${year}-${pad(month)}-${pad(daysInMonth(year, month))}`);
+    return last - weekdayOf(last);
+}
+const dstCache = new Map();
+/** Bornes de l'heure d'été d'une année, en minutes UTC depuis l'époque. */
+function dstBounds(year) {
+    let b = dstCache.get(year);
+    if (!b) {
+        b = [lastSundayDayNumber(year, 3) * MIN_PER_DAY + 60, lastSundayDayNumber(year, 10) * MIN_PER_DAY + 60];
+        dstCache.set(year, b);
+    }
+    return b;
+}
+/** Décalage Europe/Paris (minutes) pour un instant UTC exprimé en minutes. */
+function parisOffsetAtUtc(utcMin) {
+    const year = new Date(utcMin * 60000).getUTCFullYear();
+    const [s, e] = dstBounds(year);
+    return utcMin >= s && utcMin < e ? 120 : 60;
+}
+/**
+ * Heure murale locale (jour civil + minute du jour) → minute UTC.
+ * Heure inexistante (saut de mars) : décalée d'une heure. Heure ambiguë (octobre) : 1re occurrence.
+ */
+function localToUtc(day, minuteOfDay, mode) {
+    const local = day * MIN_PER_DAY + minuteOfDay;
+    if (mode === 'wall-clock')
+        return local;
+    const tryCest = local - 120;
+    if (parisOffsetAtUtc(tryCest) === 120)
+        return tryCest;
+    return local - 60;
+}
+/** Minute UTC → minute locale (même échelle que day*1440+minute). */
+function utcToLocal(utcMin, mode) {
+    return mode === 'wall-clock' ? utcMin : utcMin + parisOffsetAtUtc(utcMin);
+}
+const MINUTES_PER_DAY = MIN_PER_DAY;
+const FR_WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const FR_WEEKDAYS_SHORT = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
+const FR_MONTHS = [
+    'janvier', 'février', 'mars', 'avril', 'mai', 'juin',
+    'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
+];
+function monthLabel(year, month) {
+    const m = FR_MONTHS[month - 1];
+    return `${m.charAt(0).toUpperCase()}${m.slice(1)} ${year}`;
+}
+/** 'YYYY-MM-DD' → 'JJ/MM/AAAA'. */
+function formatDateFR(date) {
+    const [y, m, d] = parseISODate(date);
+    return `${pad(d)}/${pad(m)}/${y}`;
+}
+
+
+/**
+ * Jours fériés français (article L3133-1 du Code du travail), calculés.
+ * Les codes `vendredi-saint` et `saint-etienne` ne s'appliquent qu'en
+ * Alsace-Moselle : ils sont proposés mais désactivés par défaut.
+ */
+const HOLIDAY_CODES = [
+    'jour-de-l-an', 'lundi-de-paques', 'fete-du-travail', 'victoire-1945', 'ascension',
+    'lundi-de-pentecote', 'fete-nationale', 'assomption', 'toussaint', 'armistice', 'noel',
+    'vendredi-saint', 'saint-etienne',
+];
+const HOLIDAY_LABELS = {
+    'jour-de-l-an': "Jour de l'an",
+    'lundi-de-paques': 'Lundi de Pâques',
+    'fete-du-travail': 'Fête du travail',
+    'victoire-1945': 'Victoire 1945',
+    ascension: 'Ascension',
+    'lundi-de-pentecote': 'Lundi de Pentecôte',
+    'fete-nationale': 'Fête nationale',
+    assomption: 'Assomption',
+    toussaint: 'Toussaint',
+    armistice: 'Armistice 1918',
+    noel: 'Noël',
+    'vendredi-saint': 'Vendredi saint (Alsace-Moselle)',
+    'saint-etienne': 'Saint-Étienne (Alsace-Moselle)',
+};
+const DEFAULT_HOLIDAYS = HOLIDAY_CODES.filter((c) => c !== 'vendredi-saint' && c !== 'saint-etienne');
+/** Dimanche de Pâques (algorithme de Meeus/Jones/Butcher, calendrier grégorien). */
+function easterSunday(year) {
+    const a = year % 19;
+    const b = Math.floor(year / 100);
+    const c = year % 100;
+    const d = Math.floor(b / 4);
+    const e = b % 4;
+    const f = Math.floor((b + 8) / 25);
+    const g = Math.floor((b - f + 1) / 3);
+    const h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4);
+    const k = c % 4;
+    const l = (32 + 2 * e + 2 * i - h - k) % 7;
+    const m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const month = Math.floor((h + l - 7 * m + 114) / 31);
+    const day = ((h + l - 7 * m + 114) % 31) + 1;
+    return `${year}-${pad(month)}-${pad(day)}`;
+}
+function holidaysOfYear(year) {
+    const easter = easterSunday(year);
+    return [
+        { code: 'jour-de-l-an', date: `${year}-01-01` },
+        { code: 'vendredi-saint', date: addDays(easter, -2) },
+        { code: 'lundi-de-paques', date: addDays(easter, 1) },
+        { code: 'fete-du-travail', date: `${year}-05-01` },
+        { code: 'victoire-1945', date: `${year}-05-08` },
+        { code: 'ascension', date: addDays(easter, 39) },
+        { code: 'lundi-de-pentecote', date: addDays(easter, 50) },
+        { code: 'fete-nationale', date: `${year}-07-14` },
+        { code: 'assomption', date: `${year}-08-15` },
+        { code: 'toussaint', date: `${year}-11-01` },
+        { code: 'armistice', date: `${year}-11-11` },
+        { code: 'noel', date: `${year}-12-25` },
+        { code: 'saint-etienne', date: `${year}-12-26` },
+    ];
+}
+/** Ensemble des jours fériés retenus (numéros de jour) pour les années données. */
+function holidaySet(years, enabled, extraDates) {
+    const set = new Map();
+    const on = new Set(enabled);
+    for (const y of years) {
+        for (const h of holidaysOfYear(y)) {
+            if (on.has(h.code))
+                set.set(dayNumber(h.date), HOLIDAY_LABELS[h.code]);
+        }
+    }
+    for (const d of extraDates)
+        set.set(dayNumber(d), 'Jour férié (ajouté)');
+    return set;
+}
+
+
+/**
+ * Paramètres initiaux du projet.
+ *
+ * ⚠️ Valeurs FOURNIES PAR LE CAHIER DES CHARGES : taux 12,31 €/h (profil administrateur),
+ * majorations dimanche / férié / nuit à 200 %.
+ *
+ * ⚠️ HYPOTHÈSES (paramétrables, à confirmer avec l'agence d'intérim / l'entreprise utilisatrice) :
+ *  - Plage de nuit 22:00 → 05:00 : règle indiquée par l'utilisateur (dimanche, férié et nuit payés double).
+ *  - Heures supplémentaires : seuil 35 h/semaine, +25 % jusqu'à 43 h puis +50 % (taux
+ *    supplétifs art. L3121-36). Un accord peut fixer d'autres taux (au moins 10 %).
+ *  - Règle de cumul des majorations : « taux le plus élevé » (pas de cumul nuit + dimanche).
+ *  - HS et majorations nuit/dimanche/férié : cumul additif.
+ *  - IFM 10 % et ICCP 10 % (art. L1251-32 et L1251-19), ICCP calculée sur une assiette
+ *    incluant l'IFM.
+ *  - Cotisations salariales : 23 % du brut — VALEUR INDICATIVE à calibrer avec un bulletin réel
+ *    (écran « Rapprochement »).
+ */
+function defaultPayParams(validFrom = '2000-01-01', hourlyRateCents = 1231) {
+    return {
+        validFrom,
+        hourlyRateCents,
+        premiums: {
+            nightPct: 200,
+            sundayPct: 200,
+            holidayPct: 200,
+            stacking: 'max',
+            priority: ['holiday', 'sunday', 'night'],
+        },
+        night: { start: '22:00', end: '05:00' },
+        overtime: {
+            enabled: true,
+            weeklyThresholdHours: 35,
+            tranches: [
+                { upToHours: 43, ratePct: 125 },
+                { upToHours: null, ratePct: 150 },
+            ],
+            stacking: 'additive',
+        },
+        interim: {
+            ifmEnabled: true,
+            ifmPct: 10,
+            iccpEnabled: true,
+            iccpPct: 10,
+            iccpIncludesIfm: true,
+        },
+        net: { contributionsPct: 23, withholdingTaxPct: 0 },
+        indemnities: [],
+        timezoneMode: 'europe-paris',
+        breakPlacement: 'midpoint',
+        paidBreaksCountForOvertime: false,
+        holidays: { enabled: [...DEFAULT_HOLIDAYS], extraDates: [] },
+    };
+}
+/** Fusion profonde (utilisée pour appliquer des paramètres entreprise puis salarié). */
+function mergeParams(base, override) {
+    if (!override)
+        return base;
+    const out = structuredCloneSafe(base);
+    for (const [k, v] of Object.entries(override)) {
+        if (v === undefined)
+            continue;
+        if (v && typeof v === 'object' && !Array.isArray(v) && typeof out[k] === 'object' && !Array.isArray(out[k])) {
+            out[k] = { ...out[k], ...v };
+        }
+        else {
+            out[k] = v;
+        }
+    }
+    return out;
+}
+function structuredCloneSafe(v) {
+    return JSON.parse(JSON.stringify(v));
+}
+/**
+ * Sélectionne les paramètres en vigueur à une date (versions triées ou non).
+ * Garantit la non-rétroactivité : un changement daté du 1er mars n'affecte pas février.
+ */
+function resolveParams(versions, date) {
+    if (versions.length === 0)
+        return defaultPayParams();
+    const sorted = [...versions].sort((a, b) => (a.validFrom < b.validFrom ? -1 : 1));
+    let chosen = sorted[0];
+    for (const v of sorted)
+        if (v.validFrom <= date)
+            chosen = v;
+    return chosen;
+}
+
+/**
+ * Moteur de calcul des heures.
+ *
+ * Principe : chaque poste est découpé minute par minute en temps UTC réel
+ * (donc les changements d'heure sont gérés), puis chaque minute reçoit ses
+ * attributs (nuit, dimanche, férié, pause, heure sup). Ce découpage rend
+ * impossible le double comptage : une minute existe une seule fois, et une
+ * minute déjà couverte par un autre poste du même salarié est ignorée.
+ */
+
+
+
+const F_NIGHT = 1;
+const F_SUNDAY = 2;
+const F_HOLIDAY = 4;
+const F_UNPAID_BREAK = 8;
+const F_PAID_BREAK = 16;
+const F_OVERLAP = 32;
+const F_NR_BREAK = 64; // pause retirée au taux normal (majorations conservées)
+const F_PREMIUM = F_NIGHT | F_SUNDAY | F_HOLIDAY;
+function inNightWindow(minOfDay, startMin, endMin) {
+    if (startMin === endMin)
+        return false;
+    if (startMin < endMin)
+        return minOfDay >= startMin && minOfDay < endMin;
+    return minOfDay >= startMin || minOfDay < endMin; // plage qui traverse minuit
+}
+/** Découpe un poste en minutes avec leurs attributs (hors heures sup). */
+function expandShift(shift, params, holidays) {
+    const mode = params.timezoneMode;
+    const day = dayNumber(shift.date);
+    const startLocal = parseHHMM(shift.start);
+    let endLocal = parseHHMM(shift.end);
+    const observations = [];
+    const endsNextDay = endLocal <= startLocal;
+    if (endsNextDay)
+        endLocal += MINUTES_PER_DAY;
+    if (endLocal - startLocal === MINUTES_PER_DAY)
+        observations.push('Poste de 24 h — à vérifier');
+    const utcStart = localToUtc(day, startLocal, mode);
+    const utcEnd = localToUtc(day + Math.floor(endLocal / MINUTES_PER_DAY), endLocal % MINUTES_PER_DAY, mode);
+    const len = Math.max(0, utcEnd - utcStart);
+    const flags = new Uint8Array(len);
+    const nightStart = parseHHMM(params.night.start);
+    const nightEnd = parseHHMM(params.night.end) % MINUTES_PER_DAY;
+    for (let i = 0; i < len; i++) {
+        const local = utcToLocal(utcStart + i, mode);
+        const lday = Math.floor(local / MINUTES_PER_DAY);
+        const lmin = local - lday * MINUTES_PER_DAY;
+        let f = 0;
+        if (inNightWindow(lmin, nightStart, nightEnd))
+            f |= F_NIGHT;
+        if (weekdayOf(lday) === 0)
+            f |= F_SUNDAY;
+        if (holidays.has(lday))
+            f |= F_HOLIDAY;
+        flags[i] = f;
+    }
+    // --- Pauses horodatées ---------------------------------------------------
+    const durationOnly = [];
+    for (const b of shift.breaks ?? []) {
+        const bit = b.paid ? F_PAID_BREAK : F_UNPAID_BREAK;
+        if (b.start && b.end) {
+            let bs = parseHHMM(b.start);
+            if (bs < startLocal)
+                bs += MINUTES_PER_DAY;
+            let be = parseHHMM(b.end);
+            while (be <= bs)
+                be += MINUTES_PER_DAY;
+            const ubs = localToUtc(day + Math.floor(bs / MINUTES_PER_DAY), bs % MINUTES_PER_DAY, mode) - utcStart;
+            const ube = localToUtc(day + Math.floor(be / MINUTES_PER_DAY), be % MINUTES_PER_DAY, mode) - utcStart;
+            if (ubs >= len || ube <= 0) {
+                observations.push(`Pause ${b.start}–${b.end} hors du poste, ignorée`);
+                continue;
+            }
+            for (let i = Math.max(0, ubs); i < Math.min(len, ube); i++) {
+                if (!(flags[i] & (F_PAID_BREAK | F_UNPAID_BREAK)))
+                    flags[i] |= bit;
+            }
+        }
+        else if (b.durationMin && b.durationMin > 0) {
+            durationOnly.push({ dur: Math.round(b.durationMin), paid: !!b.paid, normalRate: !b.paid && !!b.normalRate });
+        }
+    }
+    // --- Pauses dont seule la durée est connue --------------------------------
+    for (const b of durationOnly) {
+        const bit = b.paid ? F_PAID_BREAK : b.normalRate ? F_UNPAID_BREAK | F_NR_BREAK : F_UNPAID_BREAK;
+        let free = 0;
+        for (let i = 0; i < len; i++)
+            if (!(flags[i] & (F_PAID_BREAK | F_UNPAID_BREAK)))
+                free++;
+        let dur = b.dur;
+        if (dur > free) {
+            observations.push('Pause plus longue que le poste — limitée à la durée du poste');
+            dur = free;
+        }
+        let anchor = 0;
+        if (params.breakPlacement === 'midpoint')
+            anchor = Math.floor((len - dur) / 2);
+        else if (params.breakPlacement === 'end')
+            anchor = len - dur;
+        let placed = 0;
+        // Pause « au taux normal » : placée d'abord sur des minutes sans majoration.
+        const passes = b.normalRate ? [true, false] : [false];
+        for (const normalOnly of passes) {
+            for (let k = 0; k < len && placed < dur; k++) {
+                const i = (anchor + k) % len;
+                if (normalOnly && (flags[i] & F_PREMIUM))
+                    continue;
+                if (!(flags[i] & (F_PAID_BREAK | F_UNPAID_BREAK))) {
+                    flags[i] |= bit;
+                    placed++;
+                }
+            }
+        }
+    }
+    return { shift, params, utcStart, flags, endsNextDay, observations };
+}
+function emptyTotals() {
+    return {
+        workedDays: 0, presenceMin: 0, breakMin: 0, paidMin: 0, normalMin: 0, nightMin: 0, sundayMin: 0,
+        holidayMin: 0, premiumMin: 0, overtimeMin: 0, overtimeByTranche: [],
+    };
+}
+function addTotals(acc, d) {
+    acc.workedDays += 'workedDays' in d ? d.workedDays : d.paidMin > 0 ? 1 : 0;
+    acc.presenceMin += d.presenceMin;
+    acc.breakMin += d.breakMin;
+    acc.paidMin += d.paidMin;
+    acc.normalMin += d.normalMin;
+    acc.nightMin += d.nightMin;
+    acc.sundayMin += d.sundayMin;
+    acc.holidayMin += d.holidayMin;
+    acc.premiumMin += d.premiumMin;
+    acc.overtimeMin += d.overtimeMin;
+    d.overtimeByTranche.forEach((v, i) => { acc.overtimeByTranche[i] = (acc.overtimeByTranche[i] ?? 0) + v; });
+    return acc;
+}
+function sumTotals(items) {
+    return items.reduce((acc, d) => addTotals(acc, d), emptyTotals());
+}
+/** Multiplicateur (en %) de majoration pour une minute selon la règle de cumul. */
+function premiumBreakdown(f, p) {
+    const parts = { night: 0, sunday: 0, holiday: 0 };
+    const applicable = [];
+    if (f & F_NIGHT)
+        applicable.push(['night', p.premiums.nightPct]);
+    if (f & F_SUNDAY)
+        applicable.push(['sunday', p.premiums.sundayPct]);
+    if (f & F_HOLIDAY)
+        applicable.push(['holiday', p.premiums.holidayPct]);
+    if (applicable.length === 0)
+        return { pct: 100, parts };
+    if (p.premiums.stacking === 'additive') {
+        let pct = 100;
+        for (const [k, r] of applicable) {
+            const extra = Math.max(0, r - 100);
+            parts[k] = extra;
+            pct += extra;
+        }
+        return { pct, parts };
+    }
+    let winner;
+    if (p.premiums.stacking === 'priority') {
+        for (const k of p.premiums.priority) {
+            const hit = applicable.find((a) => a[0] === k);
+            if (hit) {
+                winner = hit;
+                break;
+            }
+        }
+        winner ?? (winner = applicable[0]);
+    }
+    else {
+        // 'max' : le taux le plus élevé ; à égalité, l'ordre de priorité départage
+        for (const a of applicable) {
+            if (!winner || a[1] > winner[1] ||
+                (a[1] === winner[1] && p.premiums.priority.indexOf(a[0]) < p.premiums.priority.indexOf(winner[0]))) {
+                winner = a;
+            }
+        }
+    }
+    const extra = Math.max(0, winner[1] - 100);
+    parts[winner[0]] = extra;
+    return { pct: 100 + extra, parts };
+}
+/**
+ * Calcule toutes les journées. Les heures sup sont déterminées par semaine
+ * civile (lundi → dimanche, selon la date de prise de poste), dans l'ordre
+ * chronologique réel des minutes.
+ */
+function computeDays(shifts, opts) {
+    const live = shifts.filter((s) => !s.deletedAt);
+    if (live.length === 0)
+        return [];
+    const years = new Set();
+    for (const s of live) {
+        const y = +s.date.slice(0, 4);
+        years.add(y);
+        years.add(y + 1);
+    }
+    const holidayCache = new Map();
+    const holidaysFor = (p) => {
+        const key = JSON.stringify(p.holidays);
+        let h = holidayCache.get(key);
+        if (!h) {
+            h = holidaySet([...years], p.holidays.enabled, p.holidays.extraDates);
+            holidayCache.set(key, h);
+        }
+        return h;
+    };
+    const expanded = live
+        .map((s) => { const p = resolveParams(opts.params, s.date); return expandShift(s, p, holidaysFor(p)); })
+        .sort((a, b) => a.utcStart - b.utcStart || a.shift.id.localeCompare(b.shift.id));
+    // Chevauchements entre postes : une minute n'est comptée qu'une fois.
+    let coveredUntil = -Infinity;
+    for (const e of expanded) {
+        let overlap = 0;
+        for (let i = 0; i < e.flags.length; i++) {
+            if (e.utcStart + i < coveredUntil) {
+                e.flags[i] |= F_OVERLAP;
+                overlap++;
+            }
+        }
+        if (overlap > 0)
+            e.observations.push(`Chevauche un autre poste (${overlap} min non recomptées)`);
+        coveredUntil = Math.max(coveredUntil, e.utcStart + e.flags.length);
+    }
+    // Compteur hebdomadaire pour les heures sup.
+    const weekCounter = new Map();
+    const results = [];
+    for (const e of expanded) {
+        const p = e.params;
+        const weekKey = mondayOf(e.shift.date);
+        const weekParams = resolveParams(opts.params, weekKey);
+        const thresholdMin = weekParams.overtime.enabled ? Math.round(weekParams.overtime.weeklyThresholdHours * 60) : Infinity;
+        const tranches = weekParams.overtime.tranches;
+        let counter = weekCounter.get(weekKey) ?? 0;
+        const r = {
+            shiftId: e.shift.id, date: e.shift.date, weekday: weekdayOf(e.shift.date),
+            start: e.shift.start, end: e.shift.end, endsNextDay: e.endsNextDay,
+            presenceMin: 0, breakMin: 0, unpaidBreakMin: 0, paidMin: 0, normalMin: 0, nightMin: 0, sundayMin: 0,
+            holidayMin: 0, premiumMin: 0, overtimeMin: 0, overtimeByTranche: tranches.map(() => 0),
+            basePay: 0, premiumPay: { night: 0, sunday: 0, holiday: 0 }, overtimePay: 0, overtimePayByTranche: tranches.map(() => 0),
+            observations: [...e.observations],
+        };
+        // Accumulateurs entiers (minutes × %) : aucun cumul d'erreurs d'arrondi.
+        let basePctMin = 0, nightPctMin = 0, sundayPctMin = 0, holidayPctMin = 0, otPctMin = 0;
+        const otPctByTranche = tranches.map(() => 0);
+        for (let i = 0; i < e.flags.length; i++) {
+            const f = e.flags[i];
+            if (f & F_OVERLAP)
+                continue;
+            r.presenceMin++;
+            if (f & (F_PAID_BREAK | F_UNPAID_BREAK))
+                r.breakMin++;
+            if (f & F_UNPAID_BREAK) {
+                r.unpaidBreakMin++;
+                if (f & F_NR_BREAK && f & F_PREMIUM) {
+                    // La pause enlève l'heure de base, mais la majoration de cette heure reste due.
+                    const { parts } = premiumBreakdown(f, p);
+                    if (f & F_NIGHT)
+                        r.nightMin++;
+                    if (f & F_SUNDAY)
+                        r.sundayMin++;
+                    if (f & F_HOLIDAY)
+                        r.holidayMin++;
+                    nightPctMin += parts.night;
+                    sundayPctMin += parts.sunday;
+                    holidayPctMin += parts.holiday;
+                    r.premiumMin++;
+                }
+                continue;
+            }
+            r.paidMin++;
+            if (f & F_NIGHT)
+                r.nightMin++;
+            if (f & F_SUNDAY)
+                r.sundayMin++;
+            if (f & F_HOLIDAY)
+                r.holidayMin++;
+            const countsForOT = !(f & F_PAID_BREAK) || weekParams.paidBreaksCountForOvertime;
+            let otTranche = -1;
+            if (countsForOT) {
+                counter++;
+                if (counter > thresholdMin) {
+                    otTranche = tranches.findIndex((t) => t.upToHours === null || counter <= t.upToHours * 60);
+                    if (otTranche === -1)
+                        otTranche = tranches.length - 1;
+                }
+            }
+            const { pct, parts } = premiumBreakdown(f, p);
+            basePctMin += 100;
+            nightPctMin += parts.night;
+            sundayPctMin += parts.sunday;
+            holidayPctMin += parts.holiday;
+            if (otTranche >= 0) {
+                r.overtimeMin++;
+                r.overtimeByTranche[otTranche]++;
+                const t = tranches[otTranche].ratePct;
+                const otExtra = weekParams.overtime.stacking === 'additive' ? Math.max(0, t - 100) : Math.max(0, t - pct);
+                otPctMin += otExtra;
+                otPctByTranche[otTranche] += otExtra;
+            }
+            if (pct > 100 || otTranche >= 0)
+                r.premiumMin++;
+        }
+        r.normalMin = r.paidMin - r.premiumMin;
+        const k = p.hourlyRateCents / 6000; // centimes par (minute × %)
+        r.basePay = basePctMin * k;
+        r.premiumPay = { night: nightPctMin * k, sunday: sundayPctMin * k, holiday: holidayPctMin * k };
+        r.overtimePay = otPctMin * k;
+        r.overtimePayByTranche = otPctByTranche.map((x) => x * k);
+        weekCounter.set(weekKey, counter);
+        results.push(r);
+    }
+    return results.sort((a, b) => (a.date === b.date ? a.start.localeCompare(b.start) : a.date < b.date ? -1 : 1));
+}
+/** Regroupe des journées en semaines civiles (lundi → dimanche). */
+function groupWeeks(days, params) {
+    const map = new Map();
+    for (const d of days) {
+        const k = mondayOf(d.date);
+        if (!map.has(k))
+            map.set(k, []);
+        map.get(k).push(d);
+    }
+    return [...map.keys()].sort().map((weekStart) => {
+        const wd = map.get(weekStart);
+        const p = resolveParams(params, weekStart);
+        return {
+            ...sumTotals(wd),
+            weekStart,
+            weekEnd: addDays(weekStart, 6),
+            thresholdMin: p.overtime.enabled ? Math.round(p.overtime.weeklyThresholdHours * 60) : null,
+            days: wd,
+        };
+    });
+}
+function inMonth(date, year, month) {
+    return date.startsWith(`${year}-${month < 10 ? '0' : ''}${month}-`);
+}
+
+/**
+ * Moteur de calcul de la rémunération (estimation brute et nette).
+ * Toutes les règles sont lues dans PayParams : aucun taux n'est codé ailleurs.
+ */
+
+
+
+function euros(cents) {
+    const v = (Math.round(cents) / 100).toFixed(2).replace('.', ',');
+    return `${v.replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} €`;
+}
+const r = Math.round;
+function computePay(days, totals, p) {
+    const lines = [];
+    const assumptions = [];
+    const sum = (f) => days.reduce((a, d) => a + f(d), 0);
+    const baseCents = r(sum((d) => d.basePay));
+    const nightCents = r(sum((d) => d.premiumPay.night));
+    const sundayCents = r(sum((d) => d.premiumPay.sunday));
+    const holidayCents = r(sum((d) => d.premiumPay.holiday));
+    const trancheCents = p.overtime.tranches.map((_, i) => r(sum((d) => d.overtimePayByTranche?.[i] ?? 0)));
+    const overtimeCents = trancheCents.reduce((a, b) => a + b, 0);
+    const premiumsCents = nightCents + sundayCents + holidayCents;
+    lines.push({ code: 'BASE', label: 'Salaire de base', base: `${String(toDecimalHours(totals.paidMin)).replace(".", ",")} h × ${euros(p.hourlyRateCents)}`, amountCents: baseCents });
+    if (nightCents)
+        lines.push({ code: 'MAJ_NUIT', label: `Majoration nuit (${p.premiums.nightPct} %)`, base: formatDuration(totals.nightMin), amountCents: nightCents });
+    if (sundayCents)
+        lines.push({ code: 'MAJ_DIM', label: `Majoration dimanche (${p.premiums.sundayPct} %)`, base: formatDuration(totals.sundayMin), amountCents: sundayCents });
+    if (holidayCents)
+        lines.push({ code: 'MAJ_FERIE', label: `Majoration jour férié (${p.premiums.holidayPct} %)`, base: formatDuration(totals.holidayMin), amountCents: holidayCents });
+    // Une ligne par tranche d'heures supplémentaires (ex. +25 % de la 36e à la 43e heure, +50 % dès la 44e).
+    let fromH = p.overtime.weeklyThresholdHours;
+    p.overtime.tranches.forEach((t, i) => {
+        const label = t.upToHours === null
+            ? `Heures sup +${t.ratePct - 100} % (à partir de la ${Math.floor(fromH) + 1}e heure)`
+            : `Heures sup +${t.ratePct - 100} % (de la ${Math.floor(fromH) + 1}e à la ${t.upToHours}e heure)`;
+        if (trancheCents[i])
+            lines.push({ code: `HS${i + 1}`, label, base: formatDuration(totals.overtimeByTranche[i] ?? 0), amountCents: trancheCents[i] });
+        if (t.upToHours !== null)
+            fromH = t.upToHours;
+    });
+    // Indemnités / primes paramétrées
+    let indemnitiesSubjectCents = 0;
+    let indemnitiesNotSubjectCents = 0;
+    let indemnitiesInBase = 0;
+    for (const ind of p.indemnities) {
+        const qty = ind.per === 'workedDay' ? totals.workedDays : ind.per === 'paidHour' ? totals.paidMin / 60 : 1;
+        const amount = r(ind.amountCents * qty);
+        if (!amount)
+            continue;
+        lines.push({ code: `IND_${ind.id}`, label: ind.label + (ind.subjectToContributions ? '' : ' (non soumise)'), base: ind.per === 'month' ? undefined : `${Math.round(qty * 100) / 100} × ${euros(ind.amountCents)}`, amountCents: amount });
+        if (ind.subjectToContributions)
+            indemnitiesSubjectCents += amount;
+        else
+            indemnitiesNotSubjectCents += amount;
+        if (ind.inIndemnityBase)
+            indemnitiesInBase += amount;
+    }
+    // IFM / ICCP — chaque montant n'est compté qu'une fois dans le brut.
+    const remunerationBase = baseCents + premiumsCents + overtimeCents + indemnitiesInBase;
+    const ifmCents = p.interim.ifmEnabled ? r((remunerationBase * p.interim.ifmPct) / 100) : 0;
+    if (ifmCents)
+        lines.push({ code: 'IFM', label: `IFM (${p.interim.ifmPct} %)`, base: euros(remunerationBase), amountCents: ifmCents });
+    const iccpBase = remunerationBase + (p.interim.iccpIncludesIfm ? ifmCents : 0);
+    const iccpCents = p.interim.iccpEnabled ? r((iccpBase * p.interim.iccpPct) / 100) : 0;
+    if (iccpCents)
+        lines.push({ code: 'ICCP', label: `ICCP (${p.interim.iccpPct} %)`, base: euros(iccpBase), amountCents: iccpCents });
+    const grossCents = baseCents + premiumsCents + overtimeCents + indemnitiesSubjectCents + ifmCents + iccpCents;
+    const contributionsCents = r((grossCents * p.net.contributionsPct) / 100);
+    const netBeforeTaxCents = grossCents - contributionsCents + indemnitiesNotSubjectCents;
+    const withholdingCents = r(((grossCents - contributionsCents) * p.net.withholdingTaxPct) / 100);
+    const netAfterTaxCents = netBeforeTaxCents - withholdingCents;
+    assumptions.push(`Taux horaire brut : ${euros(p.hourlyRateCents)} (paramètres en vigueur au ${p.validFrom}).`);
+    assumptions.push(`Nuit : ${p.night.start} → ${p.night.end}. Majorations : nuit ${p.premiums.nightPct} %, dimanche ${p.premiums.sundayPct} %, férié ${p.premiums.holidayPct} %.`);
+    assumptions.push(p.premiums.stacking === 'max' ? 'Cumul des majorations : seul le taux le plus élevé s\'applique (pas de cumul).'
+        : p.premiums.stacking === 'additive' ? 'Cumul des majorations : les suppléments s\'additionnent.'
+            : `Cumul des majorations : priorité ${p.premiums.priority.join(' > ')}.`);
+    assumptions.push(p.overtime.enabled
+        ? `Heures sup au-delà de ${p.overtime.weeklyThresholdHours} h par semaine civile : ${p.overtime.tranches.map((t) => `${t.ratePct} %${t.upToHours ? ` jusqu'à ${t.upToHours} h` : ' au-delà'}`).join(', ')} (cumul ${p.overtime.stacking === 'additive' ? 'additif' : 'au taux le plus élevé'} avec les autres majorations).`
+        : 'Heures supplémentaires : désactivées pour ce profil.');
+    assumptions.push(`IFM ${p.interim.ifmEnabled ? `${p.interim.ifmPct} %` : 'désactivée'} ; ICCP ${p.interim.iccpEnabled ? `${p.interim.iccpPct} %${p.interim.iccpIncludesIfm ? ' (assiette incluant l\'IFM)' : ''}` : 'désactivée'}. Montants estimés comme acquis sur le mois ; l'agence peut les verser en fin de mission.`);
+    assumptions.push(`Cotisations salariales estimées à ${p.net.contributionsPct} % du brut${p.net.withholdingTaxPct ? `, prélèvement à la source ${p.net.withholdingTaxPct} %` : ''}. Le net est une ESTIMATION, pas un montant garanti.`);
+    assumptions.push(`Pauses dont seule la durée est connue : placées ${p.breakPlacement === 'midpoint' ? 'au milieu du poste' : p.breakPlacement === 'start' ? 'en début de poste' : 'en fin de poste'}.`);
+    return {
+        lines, baseCents, premiumsCents, overtimeCents, indemnitiesSubjectCents, ifmCents, iccpCents, grossCents,
+        contributionsCents, indemnitiesNotSubjectCents, netBeforeTaxCents, withholdingCents, netAfterTaxCents, assumptions,
+    };
+}
+/**
+ * Calcul complet d'un mois. Les semaines à cheval sur deux mois sont calculées
+ * en entier (pour un seuil d'heures sup correct) puis seules les journées du
+ * mois sont retenues.
+ */
+function computeMonth(shifts, params, year, month) {
+    const first = `${year}-${pad(month)}-01`;
+    const last = `${year}-${pad(month)}-${pad(daysInMonth(year, month))}`;
+    const from = mondayOf(first);
+    const to = addDays(mondayOf(last), 6);
+    const relevant = shifts.filter((s) => s.date >= from && s.date <= to);
+    const allDays = computeDays(relevant, { params });
+    const days = allDays.filter((d) => inMonth(d.date, year, month));
+    const totals = sumTotals(days);
+    const p = resolveParams(params, last);
+    return { year, month, totals, days, weeks: groupWeeks(days, params), pay: computePay(days, totals, p), paramsUsed: p };
+}
+/** Taux de cotisations déduit d'un bulletin réel (brut et net avant impôt). */
+function calibrateContributionsPct(grossCents, netBeforeTaxCents, notSubjectCents = 0) {
+    if (grossCents <= 0 || netBeforeTaxCents <= 0)
+        return null;
+    const pct = ((grossCents - (netBeforeTaxCents - notSubjectCents)) / grossCents) * 100;
+    if (pct < 0 || pct > 60)
+        return null;
+    return Math.round(pct * 100) / 100;
+}
+/** Compare l'estimation du mois avec un bulletin. Tolérance : 1 % ou 0,25 h. */
+function reconcile(month, slip) {
+    const rows = [];
+    const hoursEst = toDecimalHours(month.totals.paidMin);
+    const add = (label, est, act, fmt, tol) => {
+        if (act === null || act === undefined) {
+            rows.push({ label, estimated: fmt(est), actual: '—', diff: '—', status: 'missing' });
+            return;
+        }
+        const d = act - est;
+        rows.push({ label, estimated: fmt(est), actual: fmt(act), diff: (d > 0 ? '+' : '') + fmt(d), status: Math.abs(d) <= tol ? 'ok' : 'warn' });
+    };
+    add('Heures rémunérées', hoursEst, slip.hoursPaid, (n) => `${(Math.round(n * 100) / 100).toString().replace('.', ',')} h`, 0.25);
+    add('Salaire brut', month.pay.grossCents, slip.grossCents, euros, Math.max(100, month.pay.grossCents * 0.01));
+    add('Net avant impôt', month.pay.netBeforeTaxCents, slip.netBeforeTaxCents, euros, Math.max(100, month.pay.netBeforeTaxCents * 0.01));
+    add('Montant versé', month.pay.netAfterTaxCents, slip.paidCents, euros, Math.max(100, month.pay.netAfterTaxCents * 0.01));
+    return rows;
+}
+
+/**
+ * Analyse d'un planning en texte libre (copier-coller ou texte issu de l'OCR).
+ *
+ * Reconnaît : jours (lundi, lun., …), dates (03/11, 03/11/2026, 3 novembre),
+ * horaires (7h45, 07:45, 19h, 19 h 00), séparateurs (-, –, à, au, >, /),
+ * pauses (« pause 30 min », « pause 1h », « pause 12h-12h30 »),
+ * repos (repos, off, RH, congé, CP, libre, récup, absent, X, —).
+ *
+ * Ne devine jamais en silence : toute information incertaine produit un
+ * `ParseIssue` affiché dans l'écran de vérification.
+ */
+
+const DAY_PATTERNS = [
+    [/^lun(di)?\.?$/, 1], [/^mar(di)?\.?$/, 2], [/^mer(credi)?\.?$/, 3], [/^jeu(di)?\.?$/, 4],
+    [/^ven(dredi)?\.?$/, 5], [/^sam(edi)?\.?$/, 6], [/^dim(anche)?\.?$/, 0],
+];
+const DAY_TOKEN = /\b(lundi|lun|mardi|mar|mercredi|mer|jeudi|jeu|vendredi|ven|samedi|sam|dimanche|dim)\b\.?/g;
+const MONTHS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+const MONTH_SHORT = {
+    janv: 1, jan: 1, fev: 2, fevr: 2, mars: 3, mar: 3, avr: 4, mai: 5, juin: 6, juil: 7, aout: 8, sept: 9, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+const REST_WORDS = /\b(repos|off|rh|r\.h\.?|conge|conges|cp|libre|recup|recuperation|absent|absence|ferie chome|non travaille|pas de travail|rien)\b|^\s*[x—–-]\s*$/;
+const TIME = String.raw `(\d{1,2})\s*(?:h|:)\s*(\d{2})?`;
+const TIME_RE = new RegExp(TIME, 'g');
+const SEP = String.raw `\s*(?:-|–|—|à|a|au|>|→|\/|jusqu'?a)\s*`;
+const PAUSE_WINDOW = new RegExp(String.raw `pause\s*(?:de\s*|:\s*)?${TIME}${SEP}${TIME}`);
+const PAUSE_DURATION = /pause\s*(?:de\s*|:\s*)?(?:(\d{1,2})\s*h\s*(\d{2})?|(\d{1,3})\s*(?:min|mn|m\b|'))/;
+const PAUSE_PAID = /pause[^,;\n]*\b(payee|remuneree|payée|rémunérée)\b/;
+function stripAccents(s) {
+    return s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+/** Corrige les confusions OCR fréquentes dans un contexte numérique. */
+function normalizeOcr(s) {
+    return s
+        .replace(/(?<=\d)[oO]|[oO](?=\d)/g, '0')
+        .replace(/(?<=\d)[lI|]|[lI|](?=\d\s*[h:])/g, '1')
+        .replace(/(?<=\d)\s*[hH]\s*(?=\d)/g, 'h')
+        .replace(/(?<=\d)[.,](?=\d{2}\s*(?:-|–|à|a\b))/g, 'h');
+}
+function toTime(h, m) {
+    const hh = +h, mm = m ? +m : 0;
+    if (hh > 24 || mm > 59 || (hh === 24 && mm > 0))
+        return { value: null, issue: `Heure invalide « ${h}h${m ?? ''} »` };
+    return { value: toHHMM((hh % 24) * 60 + mm) };
+}
+function findDate(seg) {
+    // 03/11/2026, 3/11/26, 03.11
+    const num = /\b(\d{1,2})[\/.](\d{1,2})(?:[\/.](\d{2,4}))?\b/.exec(seg);
+    if (num && +num[2] >= 1 && +num[2] <= 12 && +num[1] >= 1 && +num[1] <= 31) {
+        const y = num[3] ? (num[3].length === 2 ? 2000 + +num[3] : +num[3]) : undefined;
+        return { day: +num[1], month: +num[2], year: y, text: num[0] };
+    }
+    // 2026-11-03
+    const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(seg);
+    if (iso)
+        return { day: +iso[3], month: +iso[2], year: +iso[1], text: iso[0] };
+    // 3 novembre 2026 / 1er nov.
+    const lit = /\b(\d{1,2})(?:er)?\s+([a-z]{3,9})\.?(?:\s+(\d{4}))?/.exec(seg);
+    if (lit) {
+        const name = lit[2];
+        let month = MONTHS.indexOf(name) + 1;
+        if (!month)
+            month = MONTH_SHORT[name] ?? 0;
+        if (month && +lit[1] >= 1 && +lit[1] <= 31)
+            return { day: +lit[1], month, year: lit[3] ? +lit[3] : undefined, text: lit[0] };
+    }
+    return null;
+}
+/** Choisit l'année la plus proche de la date de référence. */
+function resolveYear(day, month, ref) {
+    const refYear = +ref.slice(0, 4);
+    let best = null;
+    let bestDist = Infinity;
+    for (const y of [refYear - 1, refYear, refYear + 1]) {
+        const iso = `${y}-${pad(month)}-${pad(day)}`;
+        if (!isValidISODate(iso))
+            continue;
+        const dist = Math.abs(dayNumber(iso) - dayNumber(ref));
+        if (dist < bestDist) {
+            best = iso;
+            bestDist = dist;
+        }
+    }
+    return best;
+}
+/** Découpe une ligne contenant plusieurs jours (« Lun 7h-19h Mar 6h45-15h »). */
+function splitSegments(line) {
+    const norm = stripAccents(line.toLowerCase());
+    const idx = [];
+    DAY_TOKEN.lastIndex = 0;
+    let m;
+    while ((m = DAY_TOKEN.exec(norm)))
+        idx.push(m.index);
+    if (idx.length <= 1)
+        return [norm];
+    const segs = [];
+    if (idx[0] > 0 && norm.slice(0, idx[0]).trim())
+        segs.push(norm.slice(0, idx[0]));
+    idx.forEach((start, i) => segs.push(norm.slice(start, idx[i + 1] ?? norm.length)));
+    return segs;
+}
+let keySeq = 0;
+function parsePlanning(text, opts) {
+    const src = opts.source === 'ocr' ? normalizeOcr(text) : text;
+    const out = [];
+    let weekStart = opts.weekStart ?? mondayOf(opts.referenceDate);
+    let lastWeekdayIdx = -1; // index lundi=0 … dimanche=6
+    let lastDate = null;
+    for (const rawLine of src.split(/\r?\n/)) {
+        if (!rawLine.trim())
+            continue;
+        for (const seg of splitSegments(rawLine)) {
+            const parsed = parseSegment(seg, rawLine);
+            if (!parsed)
+                continue;
+            const issues = parsed.issues;
+            let date = null;
+            if (parsed.dateHit) {
+                date = parsed.dateHit.year
+                    ? `${parsed.dateHit.year}-${pad(parsed.dateHit.month)}-${pad(parsed.dateHit.day)}`
+                    : resolveYear(parsed.dateHit.day, parsed.dateHit.month, lastDate ?? opts.referenceDate);
+                if (!date || !isValidISODate(date)) {
+                    issues.push({ field: 'date', message: `Date « ${parsed.dateHit.text} » invalide` });
+                    date = null;
+                }
+            }
+            if (date) {
+                if (parsed.weekday !== null && weekdayOf(date) !== parsed.weekday) {
+                    issues.push({ field: 'date', message: 'Le jour indiqué ne correspond pas à la date' });
+                }
+                weekStart = mondayOf(date);
+                lastWeekdayIdx = (weekdayOf(date) + 6) % 7;
+            }
+            else if (parsed.weekday !== null) {
+                const idx = (parsed.weekday + 6) % 7;
+                if (idx <= lastWeekdayIdx)
+                    weekStart = addDays(weekStart, 7); // semaine suivante
+                lastWeekdayIdx = idx;
+                date = addDays(weekStart, idx);
+            }
+            else {
+                issues.push({ field: 'date', message: 'Aucun jour ni date reconnu' });
+            }
+            if (date)
+                lastDate = date;
+            out.push({
+                key: `p${++keySeq}`,
+                raw: rawLine.trim(),
+                date,
+                weekday: date ? weekdayOf(date) : parsed.weekday,
+                rest: parsed.rest,
+                start: parsed.start,
+                end: parsed.end,
+                breaks: parsed.breaks,
+                issues,
+            });
+        }
+    }
+    // Doublons de date : on prévient sans supprimer.
+    const seen = new Map();
+    for (const d of out)
+        if (d.date && !d.rest)
+            seen.set(d.date, (seen.get(d.date) ?? 0) + 1);
+    for (const d of out) {
+        if (d.date && !d.rest && (seen.get(d.date) ?? 0) > 1) {
+            d.issues.push({ field: 'date', message: 'Plusieurs postes à cette date — vérifiez qu\'il ne s\'agit pas d\'un doublon' });
+        }
+    }
+    return out;
+}
+function parseSegment(seg, rawLine) {
+    let s = stripAccents(seg.toLowerCase()).replace(/\s+/g, ' ').trim();
+    if (!s)
+        return null;
+    const issues = [];
+    // Jour de la semaine (premier mot pertinent)
+    let weekday = null;
+    DAY_TOKEN.lastIndex = 0;
+    const dm = DAY_TOKEN.exec(s);
+    if (dm) {
+        const tok = dm[1];
+        for (const [re, wd] of DAY_PATTERNS)
+            if (re.test(tok)) {
+                weekday = wd;
+                break;
+            }
+        s = s.slice(0, dm.index) + ' ' + s.slice(dm.index + dm[0].length);
+    }
+    // Pauses (retirées avant la recherche des horaires du poste)
+    const breaks = [];
+    const paid = PAUSE_PAID.test(s);
+    const pw = PAUSE_WINDOW.exec(s);
+    if (pw) {
+        const a = toTime(pw[1], pw[2]);
+        const b = toTime(pw[3], pw[4]);
+        if (a.value && b.value)
+            breaks.push({ start: a.value, end: b.value, paid });
+        else
+            issues.push({ field: 'break', message: 'Pause illisible' });
+        s = s.replace(pw[0], ' ');
+    }
+    else {
+        const pd = PAUSE_DURATION.exec(s);
+        if (pd) {
+            const minutes = pd[3] !== undefined ? +pd[3] : +pd[1] * 60 + (pd[2] ? +pd[2] : 0);
+            if (minutes > 0 && minutes <= 240)
+                breaks.push({ durationMin: minutes, paid });
+            else
+                issues.push({ field: 'break', message: `Durée de pause inhabituelle (${minutes} min)` });
+            s = s.replace(pd[0], ' ');
+        }
+        else if (/\bpause\b/.test(s)) {
+            issues.push({ field: 'break', message: 'Pause mentionnée mais durée non reconnue' });
+        }
+    }
+    // Date (avant les horaires : « 03/11 » ne doit pas être lu comme une heure)
+    const dateHit = findDate(s);
+    if (dateHit)
+        s = s.replace(dateHit.text, ' ');
+    // Horaires
+    const times = [];
+    TIME_RE.lastIndex = 0;
+    let tm;
+    while ((tm = TIME_RE.exec(s))) {
+        // « 7h » isolé n'est une heure que s'il y a h ou : ; la regex l'impose déjà.
+        times.push(toTime(tm[1], tm[2]));
+    }
+    for (const t of times)
+        if (t.issue)
+            issues.push({ field: 'general', message: t.issue });
+    const valid = times.filter((t) => t.value).map((t) => t.value);
+    const restWord = REST_WORDS.test(s.replace(/[:;,]/g, ' ').trim());
+    let start = null;
+    let end = null;
+    let rest = false;
+    if (valid.length >= 2) {
+        start = valid[0];
+        end = valid[1];
+        if (valid.length > 2)
+            issues.push({ field: 'general', message: `${valid.length} horaires trouvés : seuls les deux premiers sont retenus` });
+        if (restWord)
+            issues.push({ field: 'general', message: 'Mention de repos ET horaires : vérifiez' });
+    }
+    else if (valid.length === 1) {
+        start = valid[0];
+        issues.push({ field: 'end', message: 'Heure de fin non reconnue' });
+    }
+    else if (restWord) {
+        rest = true;
+    }
+    else if (weekday === null && !dateHit) {
+        return null; // ligne sans intérêt (titre, signature…)
+    }
+    else if (/\bnuit\b/.test(s)) {
+        issues.push({ field: 'start', message: 'Poste de nuit sans horaires' });
+    }
+    else {
+        issues.push({ field: 'start', message: 'Horaires non reconnus' });
+    }
+    if (start && end) {
+        const [sh, sm] = start.split(':').map(Number);
+        const [eh, em] = end.split(':').map(Number);
+        let dur = eh * 60 + em - (sh * 60 + sm);
+        if (dur <= 0)
+            dur += 1440;
+        if (dur > 16 * 60)
+            issues.push({ field: 'end', message: `Durée de ${Math.floor(dur / 60)} h — inhabituelle, vérifiez` });
+        if (dur < 60)
+            issues.push({ field: 'end', message: 'Poste de moins d\'une heure — vérifiez' });
+        if (sm % 5 !== 0 || em % 5 !== 0)
+            issues.push({ field: 'general', message: 'Minutes inhabituelles (lecture à confirmer)' });
+    }
+    void rawLine;
+    return { weekday, dateHit, rest, start, end, breaks, issues };
+}
+/** Une journée importée est-elle sûre ? (aucun problème signalé) */
+function isCertain(d) {
+    return d.issues.length === 0 && !!d.date && (d.rest || (!!d.start && !!d.end));
+}
+
+/**
+ * Extraction indicative des montants d'un bulletin de paie (texte OCR).
+ * Les valeurs extraites sont TOUJOURS présentées pour validation humaine.
+ */
+
+const AMOUNT = /(-?\d{1,3}(?:[   .]\d{3})*,\d{2}|-?\d+[.,]\d{2})(?!\d)/g;
+function parseAmountToCents(s) {
+    const clean = s.replace(/[\s  ]/g, '');
+    let normalized;
+    if (/,\d{2}$/.test(clean))
+        normalized = clean.replace(/\./g, '').replace(',', '.');
+    else
+        normalized = clean;
+    const v = Number(normalized);
+    return Number.isFinite(v) ? Math.round(v * 100) : null;
+}
+function lastAmount(line) {
+    const all = line.match(AMOUNT);
+    if (!all || all.length === 0)
+        return null;
+    return parseAmountToCents(all[all.length - 1]);
+}
+function parsePayslip(text) {
+    const res = { hoursPaid: null, grossCents: null, netBeforeTaxCents: null, paidCents: null, found: [] };
+    for (const raw of text.split(/\r?\n/)) {
+        const l = stripAccents(raw.toLowerCase());
+        if (res.grossCents === null && /(salaire|total)\s+brut/.test(l)) {
+            const v = lastAmount(raw);
+            if (v !== null) {
+                res.grossCents = v;
+                res.found.push(raw.trim());
+            }
+        }
+        else if (/net\s+(a\s+payer\s+)?avant\s+impot/.test(l)) {
+            const v = lastAmount(raw);
+            if (v !== null && res.netBeforeTaxCents === null) {
+                res.netBeforeTaxCents = v;
+                res.found.push(raw.trim());
+            }
+        }
+        else if (res.paidCents === null && /net\s+(a\s+payer|paye|verse)/.test(l)) {
+            const v = lastAmount(raw);
+            if (v !== null) {
+                res.paidCents = v;
+                res.found.push(raw.trim());
+            }
+        }
+        else if (res.hoursPaid === null && /(total\s+heures|heures\s+(payees|travaillees|normales)|nb\s+heures)/.test(l)) {
+            const m = /(\d{1,3}(?:[.,]\d{1,2})?)\s*h?\s*$/.exec(raw.trim()) ?? /(\d{1,3}[.,]\d{1,2})/.exec(raw);
+            if (m) {
+                res.hoursPaid = Number(m[1].replace(',', '.'));
+                res.found.push(raw.trim());
+            }
+        }
+    }
+    return res;
+}
+
+/** UUID v4 (expo-crypto sur mobile, crypto natif sinon). */
+function uuid() {
+    const g = globalThis;
+    if (g.crypto?.randomUUID)
+        return g.crypto.randomUUID();
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        return require('expo-crypto').randomUUID();
+    }
+    catch {
+        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+            const r = (Math.random() * 16) | 0;
+            return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+        });
+    }
+}
+
+/**
+ * Construction du relevé d'heures mensuel (indépendant de l'interface) :
+ * lignes du tableau, version HTML (→ PDF via expo-print) et tableau Excel.
+ */
+
+
+
+function observationsOf(d, note) {
+    const o = [];
+    if (d.endsNextDay)
+        o.push('fin J+1');
+    if (d.nightMin)
+        o.push(`nuit ${formatDuration(d.nightMin)}`);
+    if (d.sundayMin)
+        o.push('dimanche');
+    if (d.holidayMin)
+        o.push('férié');
+    if (d.overtimeMin)
+        o.push(`HS ${formatDuration(d.overtimeMin)}`);
+    o.push(...d.observations);
+    if (note)
+        o.push(note);
+    return o.join(' · ');
+}
+function totalRow(kind, label, t) {
+    return {
+        kind, date: label, jour: '', debut: '', fin: '', pause: formatDuration(t.breakMin), total: formatDuration(t.paidMin),
+        normales: formatDuration(t.normalMin), majorees: formatDuration(t.premiumMin),
+        observations: [t.nightMin && `nuit ${formatDuration(t.nightMin)}`, t.sundayMin && `dim. ${formatDuration(t.sundayMin)}`,
+            t.holidayMin && `férié ${formatDuration(t.holidayMin)}`, t.overtimeMin && `HS ${formatDuration(t.overtimeMin)}`].filter(Boolean).join(' · '),
+        num: { pause: toDecimalHours(t.breakMin), total: toDecimalHours(t.paidMin), normales: toDecimalHours(t.normalMin), majorees: toDecimalHours(t.premiumMin) },
+    };
+}
+function buildReleveRows(m, notes = {}) {
+    const rows = [];
+    const byDate = new Map();
+    for (const d of m.days) {
+        if (!byDate.has(d.date))
+            byDate.set(d.date, []);
+        byDate.get(d.date).push(d);
+    }
+    const last = daysInMonth(m.year, m.month);
+    for (let day = 1; day <= last; day++) {
+        const date = `${m.year}-${pad(m.month)}-${pad(day)}`;
+        const wd = weekdayOf(date);
+        const list = byDate.get(date);
+        if (list) {
+            for (const d of list) {
+                rows.push({
+                    kind: 'day', date: formatDateFR(date), jour: FR_WEEKDAYS_SHORT[wd], debut: d.start.replace(':', 'h'), fin: d.end.replace(':', 'h'),
+                    pause: d.breakMin ? formatDuration(d.breakMin) : '', total: formatDuration(d.paidMin), normales: formatDuration(d.normalMin),
+                    majorees: d.premiumMin ? formatDuration(d.premiumMin) : '', observations: observationsOf(d, notes[d.shiftId]),
+                    num: { pause: toDecimalHours(d.breakMin), total: toDecimalHours(d.paidMin), normales: toDecimalHours(d.normalMin), majorees: toDecimalHours(d.premiumMin) },
+                });
+            }
+        }
+        else {
+            rows.push({ kind: 'rest', date: formatDateFR(date), jour: FR_WEEKDAYS_SHORT[wd], debut: '', fin: '', pause: '', total: '', normales: '', majorees: '', observations: 'repos' });
+        }
+        // Total hebdomadaire le dimanche (ou au dernier jour du mois pour une semaine incomplète)
+        if (wd === 0 || day === last) {
+            const monday = mondayOf(date);
+            const w = m.weeks.find((x) => x.weekStart === monday);
+            if (wd === 0 || monday <= date) {
+                rows.push(totalRow('week', `Semaine du ${formatDateFR(monday).slice(0, 5)}`, w ?? sumTotals([])));
+            }
+        }
+    }
+    rows.push(totalRow('month', `Total ${monthLabel(m.year, m.month)}`, m.totals));
+    return rows;
+}
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function buildReleveHtml(m, employeeName, companyName, notes = {}) {
+    const rows = buildReleveRows(m, notes);
+    const p = m.pay;
+    const tr = rows.map((r) => `<tr class="${r.kind}"><td>${esc(r.date)}</td><td>${r.jour}</td><td>${r.debut}</td><td>${r.fin}</td><td>${r.pause}</td><td><b>${r.total}</b></td><td>${r.normales}</td><td>${r.majorees}</td><td class="obs">${esc(r.observations)}</td></tr>`).join('');
+    const payRows = p.lines.map((l) => `<tr><td>${esc(l.label)}</td><td>${esc(l.base ?? '')}</td><td class="num">${euros(l.amountCents)}</td></tr>`).join('');
+    return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Relevé ${monthLabel(m.year, m.month)}</title>
+<style>
+@page { size: A4 landscape; margin: 12mm; }
+body { font-family: -apple-system, Roboto, Helvetica, Arial, sans-serif; font-size: 9.5pt; color: #111; }
+h1 { font-size: 15pt; margin: 0 0 2mm; } .meta { color: #444; margin-bottom: 4mm; }
+table { width: 100%; border-collapse: collapse; margin-bottom: 5mm; }
+th, td { border: 0.5pt solid #9aa5b1; padding: 1.2mm 1.6mm; text-align: center; }
+th { background: #0b1f33; color: #fff; font-weight: 600; }
+td.obs { text-align: left; font-size: 8.5pt; color: #333; }
+tr.rest td { color: #8a94a0; background: #fafbfc; }
+tr.week td { background: #e8eef5; font-weight: 600; }
+tr.month td { background: #0b1f33; color: #fff; font-weight: 700; }
+.pay td:first-child { text-align: left; } .num { text-align: right; white-space: nowrap; }
+.tot td { font-weight: 700; background: #e8eef5; }
+.disclaimer { font-size: 8pt; color: #555; margin-top: 3mm; }
+.grid { display: flex; gap: 6mm; } .grid > div { flex: 1; }
+</style></head><body>
+<h1>Relevé d'heures — ${monthLabel(m.year, m.month)}</h1>
+<div class="meta">${esc(employeeName)} · ${esc(companyName)} · ${m.totals.workedDays} journées travaillées · édité le ${formatDateFR(new Date().toISOString().slice(0, 10))}</div>
+<table><thead><tr><th>Date</th><th>Jour</th><th>Début</th><th>Fin</th><th>Pause</th><th>Total jour</th><th>H. normales</th><th>H. majorées</th><th>Observations</th></tr></thead><tbody>${tr}</tbody></table>
+<div class="grid"><div>
+<table><thead><tr><th colspan="2">Synthèse des heures</th></tr></thead><tbody>
+<tr><td style="text-align:left">Heures rémunérées</td><td class="num"><b>${formatDuration(m.totals.paidMin)}</b> (${toDecimalHours(m.totals.paidMin)} h)</td></tr>
+<tr><td style="text-align:left">Heures normales</td><td class="num">${formatDuration(m.totals.normalMin)}</td></tr>
+<tr><td style="text-align:left">Heures majorées</td><td class="num">${formatDuration(m.totals.premiumMin)}</td></tr>
+<tr><td style="text-align:left">dont nuit</td><td class="num">${formatDuration(m.totals.nightMin)}</td></tr>
+<tr><td style="text-align:left">dont dimanche</td><td class="num">${formatDuration(m.totals.sundayMin)}</td></tr>
+<tr><td style="text-align:left">dont jours fériés</td><td class="num">${formatDuration(m.totals.holidayMin)}</td></tr>
+<tr><td style="text-align:left">Heures supplémentaires</td><td class="num">${formatDuration(m.totals.overtimeMin)}</td></tr>
+<tr><td style="text-align:left">Pauses</td><td class="num">${formatDuration(m.totals.breakMin)}</td></tr>
+</tbody></table></div><div>
+<table class="pay"><thead><tr><th>Rémunération estimée</th><th>Base</th><th>Montant</th></tr></thead><tbody>${payRows}
+<tr class="tot"><td>Total brut estimé</td><td></td><td class="num">${euros(p.grossCents)}</td></tr>
+<tr><td>Cotisations estimées (${m.paramsUsed.net.contributionsPct} %)</td><td></td><td class="num">−${euros(p.contributionsCents)}</td></tr>
+${p.indemnitiesNotSubjectCents ? `<tr><td>Indemnités non soumises</td><td></td><td class="num">${euros(p.indemnitiesNotSubjectCents)}</td></tr>` : ''}
+<tr class="tot"><td>Net estimé avant impôt</td><td></td><td class="num">${euros(p.netBeforeTaxCents)}</td></tr>
+${p.withholdingCents ? `<tr><td>Prélèvement à la source estimé</td><td></td><td class="num">−${euros(p.withholdingCents)}</td></tr><tr class="tot"><td>Net estimé après impôt</td><td></td><td class="num">${euros(p.netAfterTaxCents)}</td></tr>` : ''}
+</tbody></table></div></div>
+<div class="disclaimer">Document établi par le salarié à titre de contrôle personnel. Les montants sont des ESTIMATIONS calculées selon les paramètres indiqués ci-dessous ; seul le bulletin de paie de l'employeur fait foi.<br>${p.assumptions.map(esc).join('<br>')}</div>
+</body></html>`;
+}
+/** Tableau (array of arrays) pour l'export Excel. Nombres en heures décimales. */
+function buildReleveSheet(m, employeeName, notes = {}) {
+    const rows = buildReleveRows(m, notes);
+    const aoa = [
+        [`Relevé d'heures — ${monthLabel(m.year, m.month)} — ${employeeName}`],
+        [],
+        ['Date', 'Jour', 'Début', 'Fin', 'Pause (h)', 'Total jour (h)', 'H. normales (h)', 'H. majorées (h)', 'Observations'],
+    ];
+    for (const r of rows) {
+        aoa.push([r.date, r.jour, r.debut, r.fin, r.num?.pause ?? '', r.num?.total ?? '', r.num?.normales ?? '', r.num?.majorees ?? '', r.observations]);
+    }
+    aoa.push([]);
+    aoa.push(['Rémunération estimée', '', '', '', '', '', '', 'Montant (€)']);
+    for (const l of m.pay.lines)
+        aoa.push([l.label, l.base ?? '', '', '', '', '', '', l.amountCents / 100]);
+    aoa.push(['Total brut estimé', '', '', '', '', '', '', m.pay.grossCents / 100]);
+    aoa.push(['Cotisations estimées', '', '', '', '', '', '', -m.pay.contributionsCents / 100]);
+    aoa.push(['Net estimé avant impôt', '', '', '', '', '', '', m.pay.netBeforeTaxCents / 100]);
+    aoa.push([]);
+    aoa.push(['Estimation non contractuelle — seul le bulletin de paie fait foi.']);
+    return aoa;
+}
+function exportFileName(m, employeeName, ext) {
+    const slug = employeeName.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+    return `releve-${m.year}-${pad(m.month)}-${slug || 'salarie'}.${ext}`;
+}
+
+{
+/* ====================== Sauvegarde ====================== */
+const LS = 'mes-heures:v2';
+const store = {
+  data: null, ref: null, timer: null, writing: false, again: false,
+  async init() {
+    try { const raw = localStorage.getItem(LS); if (raw) this.data = JSON.parse(raw); } catch (e) {}
+    try {
+      const to = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), 6000))]);
+      const db = await to(window.claude?.use ? claude.use('db') : Promise.resolve(null));
+      const user = await to(window.claude?.use ? claude.use('user') : Promise.resolve(null));
+      const id = user ? await to(user.id()) : null;
+      if (db && id) {
+        this.ref = db.doc('data/users/' + id + '/heures');
+        const snap = await to(this.ref.get());
+        if (snap && snap.exists && typeof snap.data()?.state === 'string') this.data = JSON.parse(snap.data().state);
+      }
+    } catch (e) {}
+  },
+  save() { try { localStorage.setItem(LS, JSON.stringify(this.data)); } catch (e) {} clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 600); },
+  async flush() {
+    const json = JSON.stringify(this.data);
+    try { localStorage.setItem(LS, json); } catch (e) {}
+    if (!this.ref) return;
+    if (this.writing) { this.again = true; return; }
+    this.writing = true;
+    try { await this.ref.set({ state: json }); } catch (e) {}
+    this.writing = false;
+    if (this.again) { this.again = false; this.flush(); }
+  },
+};
+
+/* ====================== Outils ====================== */
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const H = (m) => formatDuration(m);
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const num = (v) => Number(String(v).replace(',', '.').replace(/[^\d.-]/g, ''));
+const fr = (n) => String(n).replace('.', ',');
+const dayLong = (iso) => { const s = `${FR_WEEKDAYS[weekdayOf(iso)]} ${+iso.slice(8, 10)} ${FR_MONTHS[+iso.slice(5, 7) - 1]}`; return s[0].toUpperCase() + s.slice(1); };
+const dayShort = (iso) => `${FR_WEEKDAYS_SHORT[weekdayOf(iso)]} ${iso.slice(8, 10)}`;
+/** « 1 », « 1,5 », « 1h30 », « 1:30 », « 0h45 » → minutes (null si illisible). */
+function parseHours(txt) {
+  const s = String(txt || '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!s || s === '0') return 0;
+  let m = /^(\d{1,2})(?:[h:](\d{1,2})?)?$/.exec(s);
+  if (m) { const mi = m[2] ? +m[2] : 0; return mi < 60 ? +m[1] * 60 + mi : null; }
+  m = /^(\d{1,2})[.,](\d{1,2})$/.exec(s);
+  if (m) return Math.round(num(s) * 60);
+  m = /^(\d{1,3})(?:min|mn|m)$/.exec(s);
+  return m ? +m[1] : null;
+}
+const hoursText = (min) => (min ? `${Math.floor(min / 60)}h${min % 60 ? pad(min % 60) : ''}` : '');
+const whenOf = (br) => (br || []).find((b) => b.when)?.when || null;
+const pauseBreaks = (min, when) => (min ? [{ durationMin: min, normalRate: true, when }] : []);
+const whenField = (attr, when) => `<fieldset class="when"><legend>La pause est prise :</legend><label class="radio"><input type="radio" ${attr} value="avant22" ${when === 'avant22' ? 'checked' : ''}> avant 22h</label><label class="radio"><input type="radio" ${attr} value="apres22" ${when === 'apres22' ? 'checked' : ''}> après 22h</label></fieldset>`;
+const PAUSE_HELP = '<p class="small">La pause est retirée comme une heure normale. Prise après 22h, elle n\'enlève qu\'1 heure de salaire, pas 2 : vos heures de nuit restent payées double.</p>';
+const pauseMin = (br) => (br || []).reduce((a, b) => a + (b.durationMin || (b.start && b.end ? ((parseHHMM(b.end) - parseHHMM(b.start) + 1440) % 1440) : 0)), 0);
+let toastT;
+function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'show' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => (t.className = ''), 3500); }
+function ask(title, text, ok, danger) {
+  return new Promise((res) => {
+    const m = $('#modal');
+    m.innerHTML = `<div class="sheet"><h3>${esc(title)}</h3><p>${esc(text)}</p><div class="two"><button class="btn line" data-r="0">Annuler</button><button class="btn ${danger ? 'red' : ''}" data-r="1">${esc(ok)}</button></div></div>`;
+    m.className = 'show';
+    m.onclick = (e) => { const r = e.target.closest('[data-r]'); if (!r && e.target !== m) return; m.className = ''; res(r?.dataset.r === '1'); };
+  });
+}
+async function download(name, blob) {
+  try { const dl = await claude.use('downloads'); if (dl) { await dl.save({ filename: name, data: blob }); return; } } catch (e) { if (e?.code) return; }
+  try { const url = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = url; l.download = name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000); }
+  catch (e) { toast('Le téléchargement n\'est pas possible ici.', true); }
+}
+
+/* ====================== Données ====================== */
+const S = { view: 'mois', ym: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 }, draft: null, edit: null, week: mondayOf(today()) };
+const D = () => store.data;
+const versions = () => D().params;
+const current = () => resolveParams(versions(), today());
+function month() { return computeMonth(D().shifts, versions(), S.ym.y, S.ym.m); }
+function save() { store.save(); }
+
+/* ====================== Écrans ====================== */
+const V = {};
+
+V.accueil = () => {
+  const p = defaultPayParams();
+  return `<div class="welcome">
+    <div class="mark">${LOGO}</div>
+    <h1>Mes heures</h1>
+    <p class="lead">Collez votre planning, l'application compte vos heures et estime votre salaire.</p>
+    <ol class="steps"><li><span><b>Collez</b> le planning que vous recevez (texte copié du message ou du mail).</span></li><li><span><b>Vérifiez</b> les journées reconnues et corrigez si besoin.</span></li><li><span><b>Consultez</b> vos heures du mois et votre salaire estimé.</span></li></ol>
+  </div>
+  <form class="card" id="f-start">
+    <h3>Pour commencer</h3>
+    <label><span>Votre prénom <span class="opt">(facultatif)</span></span><input name="name" autocomplete="given-name"></label>
+    <label>Votre taux horaire brut<span class="hint">Il figure sur votre contrat de mission ou votre bulletin.</span><div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label>
+    <label class="check"><input type="checkbox" name="interim" checked> Je suis intérimaire<span class="hint">Ajoute la prime de fin de mission (10&nbsp;%) et l'indemnité de congés payés (10&nbsp;%).</span></label>
+    <button class="btn big">Commencer</button>
+    <p class="small">Vos données restent privées : personne d'autre n'y a accès. Tout se modifie ensuite dans Réglages.</p>
+  </form>`;
+};
+
+V.mois = () => {
+  const m = month(); const t = m.totals;
+  const head = `<header class="band">
+    <div class="mnav"><button class="arrow" data-a="prev" aria-label="Mois précédent">‹</button><span>${esc(monthLabel(S.ym.y, S.ym.m))}</span><button class="arrow" data-a="next" aria-label="Mois suivant">›</button></div>
+    <div class="hours"><b>${H(t.paidMin)}</b><span>travaillées · ${t.workedDays} jour${t.workedDays > 1 ? 's' : ''}</span></div>
+    <div class="money"><div><span>Brut estimé</span><b>${euros(m.pay.grossCents)}</b></div><div><span>Net estimé</span><b>${euros(m.pay.netBeforeTaxCents)}</b></div></div>
+  </header>`;
+  const actions = `<button class="btn soft" data-a="coller">Coller mon planning (remplit le calendrier)</button>`;
+  // Calendrier du mois : semaines du lundi au dimanche, jours des mois voisins grisés
+  const first = `${S.ym.y}-${pad(S.ym.m)}-01`;
+  const last = `${S.ym.y}-${pad(S.ym.m)}-${pad(daysInMonth(S.ym.y, S.ym.m))}`;
+  const gridStart = mondayOf(first), gridEnd = addDays(mondayOf(last), 6);
+  const all = computeDays(D().shifts.filter((s) => s.date >= addDays(gridStart, -7) && s.date <= gridEnd), { params: versions() });
+  const byDate = {};
+  for (const d of all) (byDate[d.date] = byDate[d.date] || []).push(d);
+  const hol = holidaySet([S.ym.y - 1, S.ym.y, S.ym.y + 1], current().holidays.enabled, current().holidays.extraDates);
+  const now = today();
+  let cells = '';
+  for (let d = gridStart; d <= gridEnd; d = addDays(d, 1)) {
+    const list = byDate[d] || [];
+    const mins = list.reduce((x, y) => x + y.paidMin, 0);
+    const out = d < first || d > last;
+    const wd = weekdayOf(d);
+    const cls = ['cell', out && 'out', d === now && 'today', mins && 'work', (wd === 0 || hol.has(dayNumber(d))) && 'red'].filter(Boolean).join(' ');
+    const dots = [list.some((x) => x.nightMin) && '<i class="dot n" title="nuit"></i>', list.some((x) => x.sundayMin || x.holidayMin) && '<i class="dot s" title="dimanche ou férié"></i>', list.some((x) => x.overtimeMin) && '<i class="dot o" title="heures sup"></i>'].filter(Boolean).join('');
+    const label = `${dayLong(d)}${mins ? ', ' + H(mins) : ', aucune heure'}`;
+    cells += `<button class="${cls}" data-a="pickday" data-date="${d}" aria-label="${esc(label)}"><span class="num">${+d.slice(8, 10)}</span>${mins ? `<b>${H(mins).replace('h00', 'h')}</b>` : '<em>+</em>'}${dots ? `<span class="dots">${dots}</span>` : ''}</button>`;
+  }
+  const cal = `<section class="cal">
+    <div class="dow">${['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((x) => `<span>${x}</span>`).join('')}</div>
+    <div class="grid7">${cells}</div>
+    <div class="legend"><span><i class="dot n"></i>nuit</span><span><i class="dot s"></i>dimanche / férié</span><span><i class="dot o"></i>heures sup</span></div>
+  </section>
+  <p class="small center">Touchez un jour pour y mettre vos heures.</p>`;
+  const weeks = m.weeks.length ? `<section class="card"><h3>Heures par semaine</h3><p class="small">Heures sup au-delà de 35 h : +25 % de la 36e à la 43e heure, +50 % à partir de la 44e.</p>${m.weeks.map((w) => {
+    const e = addDays(w.weekStart, 6); const [t1 = 0, t2 = 0] = w.overtimeByTranche;
+    const det = w.overtimeMin ? `<small class="warnt">dont ${t1 ? `${H(t1)} à +25 %` : ''}${t1 && t2 ? ' et ' : ''}${t2 ? `${H(t2)} à +50 %` : ''}</small>` : '';
+    return row(`Du ${+w.weekStart.slice(8, 10)} au ${+e.slice(8, 10)} ${FR_MONTHS[+e.slice(5, 7) - 1]}${det}`, H(w.paidMin));
+  }).join('')}</section>` : '';
+  const split = m.days.length ? `<section class="card"><h3>Répartition du mois</h3>
+    ${row('Heures normales', H(t.normalMin))}${row('Heures de nuit', H(t.nightMin))}${row('Heures du dimanche', H(t.sundayMin))}${row('Heures de jours fériés', H(t.holidayMin))}${row('Heures supplémentaires', H(t.overtimeMin))}
+    <p class="small">Une heure faite un dimanche de nuit n'est majorée qu'une seule fois.</p></section>` : '';
+  // Résumé : heures du jour, de la semaine et du mois
+  const n = today(); const isCur = n.startsWith(`${S.ym.y}-${pad(S.ym.m)}`);
+  const allW = groupWeeks(all, versions());
+  const wk = allW.find((w) => w.weekStart === mondayOf(n));
+  const dayMin = (byDate[n] || []).reduce((x, y) => x + y.paidMin, 0);
+  const tiles = isCur
+    ? [['Aujourd\'hui', H(dayMin), ''], ['Semaine', H(wk?.paidMin ?? 0), wk?.overtimeMin ? `dont ${H(wk.overtimeMin)} sup.` : 'sur 35 h'], ['Mois', H(t.paidMin), `${t.workedDays} jour${t.workedDays > 1 ? 's' : ''}`]]
+    : [['Par jour', t.workedDays ? H(Math.round(t.paidMin / t.workedDays)) : '0h00', 'en moyenne'], ['Par semaine', m.weeks.length ? H(Math.round(t.paidMin / m.weeks.length)) : '0h00', 'en moyenne'], ['Mois', H(t.paidMin), `${t.workedDays} jour${t.workedDays > 1 ? 's' : ''}`]];
+  const summary = `<section class="tiles">${tiles.map(([k, v, s]) => `<div><span>${k}</span><b>${v}</b>${s ? `<small>${s}</small>` : ''}</div>`).join('')}</section>`;
+  return head + summary + cal + actions + weeks + split;
+};
+const row = (k, v, cls = '') => `<div class="row ${cls}"><span>${k}</span><b>${v}</b></div>`;
+
+V.salaire = () => {
+  const m = month(); const p = m.pay; const prm = m.paramsUsed;
+  const explain = {
+    BASE: 'Toutes vos heures payées au taux normal.',
+    MAJ_NUIT: `Supplément pour les heures entre ${prm.night.start} et ${prm.night.end}.`,
+    MAJ_DIM: 'Supplément pour les heures faites le dimanche.',
+    MAJ_FERIE: 'Supplément pour les heures faites un jour férié.',
+    HS1: 'Les 8 premières heures supplémentaires de la semaine (lundi → dimanche).',
+    HS2: 'Les heures supplémentaires au-delà de 43 h dans la semaine.',
+    IFM: 'Prime de fin de mission, calculée sur tout ce qui précède.',
+    ICCP: 'Indemnité de congés payés, calculée sur tout ce qui précède.',
+  };
+  const slip = D().slips[`${S.ym.y}-${S.ym.m}`];
+  const ecart = slip != null ? slip - p.netAfterTaxCents : null;
+  return `<div class="mnav plain"><button class="arrow" data-a="prev">‹</button><span>${esc(monthLabel(S.ym.y, S.ym.m))}</span><button class="arrow" data-a="next">›</button></div>
+  <section class="card total"><span>Salaire brut estimé</span><b>${euros(p.grossCents)}</b><span>Net estimé, avant impôt</span><b class="green">${euros(p.netBeforeTaxCents)}</b>
+    <p class="small">C'est une estimation. Le montant officiel est celui de votre bulletin de paie.</p></section>
+  <section class="card"><h3>D'où vient ce montant</h3>
+    ${p.lines.map((l) => `<div class="ln"><div><b>${esc(l.label.replace(/^IFM.*/, 'Prime de fin de mission (IFM)').replace(/^ICCP.*/, 'Congés payés (ICCP)'))}</b><small>${esc(explain[l.code] || '')}${l.base ? ` · ${esc(l.base)}` : ''}</small></div><b>${euros(l.amountCents)}</b></div>`).join('') || '<p class="small">Aucune heure ce mois-ci.</p>'}
+    <div class="ln sum"><b>Total brut</b><b>${euros(p.grossCents)}</b></div>
+    <div class="ln"><div><b>Cotisations sociales</b><small>Retenues sur le brut, estimées à ${fr(prm.net.contributionsPct)}&nbsp;%.</small></div><b>− ${euros(p.contributionsCents)}</b></div>
+    <div class="ln sum"><b>Net estimé</b><b class="green">${euros(p.netBeforeTaxCents)}</b></div>
+    ${p.withholdingCents ? `<div class="ln"><div><b>Impôt à la source</b><small>${fr(prm.net.withholdingTaxPct)}&nbsp;%</small></div><b>− ${euros(p.withholdingCents)}</b></div><div class="ln sum"><b>Net après impôt</b><b>${euros(p.netAfterTaxCents)}</b></div>` : ''}
+  </section>
+  <form class="card" id="f-slip"><h3>Comparer avec ce que j'ai reçu</h3>
+    <p class="small">Quand vous recevez votre paie, entrez le montant versé : vous verrez tout de suite s'il y a un écart.</p>
+    <div class="unit"><input name="paid" inputmode="decimal" placeholder="Montant reçu" value="${slip != null ? fr((slip / 100).toFixed(2)) : ''}"><span>€</span></div>
+    <button class="btn soft">Comparer</button>
+    ${ecart != null ? `<p class="${Math.abs(ecart) <= Math.max(100, p.netAfterTaxCents * 0.01) ? 'ok' : 'warn'}">${Math.abs(ecart) <= Math.max(100, p.netAfterTaxCents * 0.01) ? '✓ Pas d\'écart notable avec l\'estimation.' : `Écart de ${euros(ecart)} avec l'estimation. Vérifiez vos heures et votre bulletin.`}</p>` : ''}
+  </form>
+  <section class="card"><h3>Garder une trace</h3><p class="small">Le relevé reprend chaque journée, les totaux et le détail du salaire, pour comparer avec le relevé de l'agence.</p>
+    <div class="two"><button class="btn soft" data-a="pdf">Relevé PDF</button><button class="btn soft" data-a="xlsx">Tableau Excel</button></div></section>`;
+};
+
+V.reglages = () => {
+  const p = current();
+  const t1 = p.overtime.tranches[0] || { upToHours: 43, ratePct: 125 }, t2 = p.overtime.tranches[1] || { ratePct: 150 };
+  const pct = (name, label, val, hint) => `<label>${label}${hint ? `<span class="hint">${hint}</span>` : ''}<div class="unit"><input name="${name}" inputmode="decimal" value="${fr(val)}"><span>%</span></div></label>`;
+  return `<form id="f-set">
+  <section class="card"><h3>Moi</h3><label>Prénom<input name="name" value="${esc(D().name || '')}"></label>
+    <label>Taux horaire brut<div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label></section>
+  <section class="card"><h3>Majorations</h3><p class="small">Pourcentage du taux horaire. 200&nbsp;% = l'heure est payée double. Une heure à la fois de nuit et de dimanche (ou férié) reste payée double, pas quadruple.</p>
+    ${pct('sunday', 'Dimanche', p.premiums.sundayPct)}${pct('holiday', 'Jour férié', p.premiums.holidayPct)}${pct('night', 'Nuit', p.premiums.nightPct)}
+    <div class="two"><label>Nuit à partir de<input type="time" name="nstart" value="${p.night.start}"></label><label>jusqu'à<input type="time" name="nend" value="${p.night.end}"></label></div></section>
+  <section class="card"><h3>Heures supplémentaires</h3>
+    <label class="check"><input type="checkbox" name="ot" ${p.overtime.enabled ? 'checked' : ''}> Compter les heures supplémentaires</label>
+    <label>À partir de<div class="unit"><input name="thr" inputmode="decimal" value="${fr(p.overtime.weeklyThresholdHours)}"><span>h/sem.</span></div></label>
+    ${pct('t1', `Payées jusqu'à ${t1.upToHours ?? 43} h`, t1.ratePct)}${pct('t2', `Au-delà de ${t1.upToHours ?? 43} h`, t2.ratePct)}</section>
+  <section class="card"><h3>Intérim</h3>
+    <label class="check"><input type="checkbox" name="ifm" ${p.interim.ifmEnabled ? 'checked' : ''}> Prime de fin de mission (IFM)</label>${pct('ifmPct', 'Taux IFM', p.interim.ifmPct)}
+    <label class="check"><input type="checkbox" name="iccp" ${p.interim.iccpEnabled ? 'checked' : ''}> Indemnité de congés payés (ICCP)</label>${pct('iccpPct', 'Taux ICCP', p.interim.iccpPct)}</section>
+  <section class="card"><h3>Du brut au net</h3>${pct('contrib', 'Cotisations sociales', p.net.contributionsPct, 'Pour être précis : brut moins net, divisé par le brut, sur un de vos bulletins.')}
+    ${pct('pas', 'Impôt à la source', p.net.withholdingTaxPct, 'Taux indiqué sur votre bulletin (0 si vous ne savez pas).')}</section>
+  <p class="small">Les changements s'appliquent à partir du mois en cours : les mois précédents gardent leurs anciens calculs.</p>
+  <button class="btn big">Enregistrer</button></form>
+  <button class="btn line danger" data-a="wipe">Effacer toutes mes données</button>`;
+};
+
+V.coller = () => {
+  if (S.draft) return verifView();
+  const end = addDays(S.week, 6);
+  return `<section class="card"><h3>1. Collez votre planning</h3>
+    <p class="small">Copiez le texte reçu (SMS, WhatsApp, e-mail) et collez-le ici, tel quel.</p>
+    <textarea id="plan" rows="8" placeholder="Exemple :&#10;Lundi : 7h45 - 19h00&#10;Mardi : repos&#10;Mercredi : 19h00 - 7h00">${esc(S.planText || '')}</textarea>
+    <p class="small">Planning reçu en photo ? Ouvrez-la avec Google Lens, touchez « Texte », copiez, puis collez ici.</p></section>
+  <section class="card"><h3>2. De quelle semaine s'agit-il ?</h3>
+    <p class="small">Utile seulement si votre planning n'indique pas les dates.</p>
+    <div class="mnav plain"><button class="arrow" data-a="wprev">‹</button><span>du ${+S.week.slice(8, 10)} au ${+end.slice(8, 10)} ${FR_MONTHS[+end.slice(5, 7) - 1]}</span><button class="arrow" data-a="wnext">›</button></div></section>
+  <button class="btn big" data-a="analyse">Lire le planning</button><button class="btn line" data-a="home">Annuler</button>`;
+};
+
+function problems(i) {
+  if (i.rest) return [];
+  const p = [];
+  if (!isValidISODate(i.date || '')) p.push('Indiquez la date');
+  if (!isValidHHMM(i.start)) p.push('Indiquez l\'heure de début');
+  if (!isValidHHMM(i.end)) p.push('Indiquez l\'heure de fin');
+  if (pauseMin(i.breaks) && !whenOf(i.breaks)) p.push('Indiquez si la pause est prise avant ou après 22h');
+  return p;
+}
+function verifView() {
+  const items = S.draft.filter((i) => !i.removed);
+  const work = items.filter((i) => !i.rest);
+  const todo = work.filter((i) => problems(i).length || (i.issues.length && !i.ok));
+  const prev = computeDays(work.filter((i) => !problems(i).length).map((i) => ({ id: i.key, userId: 'me', date: i.date, start: i.start, end: i.end, breaks: i.breaks })), { params: versions() });
+  const total = prev.reduce((a, d) => a + d.paidMin, 0);
+  return `<section class="card"><h3>Vérifiez les journées reconnues</h3>
+    <p class="small">${todo.length ? `<b class="warnt">${todo.length} journée${todo.length > 1 ? 's' : ''} à compléter</b> : les cases en orange.` : `Tout est reconnu : ${work.length} journée${work.length > 1 ? 's' : ''}, ${H(total)} au total.`} Les jours de repos ne sont pas enregistrés.</p></section>
+  ${items.map((i) => {
+    const pb = problems(i); const p = prev.find((d) => d.shiftId === i.key);
+    const exists = !i.rest && i.date && D().shifts.some((s) => s.date === i.date);
+    if (i.rest) return `<div class="vrow rest" data-k="${i.key}"><span>${i.date ? dayLong(i.date) : esc(i.raw)}</span><span>repos</span><button class="x" data-a="rm" aria-label="Retirer">✕</button></div>`;
+    const attn = pb.length || (i.issues.length && !i.ok);
+    return `<section class="card v ${attn ? 'attn' : ''}" data-k="${i.key}">
+      <div class="vtop"><b>${i.date && isValidISODate(i.date) ? dayLong(i.date) : 'Date ?'}</b>${p ? `<span>${H(p.paidMin)}${p.endsNextDay ? ' · finit le lendemain' : ''}</span>` : ''}<button class="x" data-a="rm" aria-label="Retirer cette journée">✕</button></div>
+      <label>Date<input type="date" data-f="date" value="${esc(i.date || '')}"></label><div class="two"><label>Début<input type="time" data-f="start" value="${esc(i.start || '')}"></label><label>Fin<input type="time" data-f="end" value="${esc(i.end || '')}"></label></div>
+      <label>Pause non payée<div class="unit"><input data-f="pause" inputmode="decimal" value="${hoursText(pauseMin(i.breaks))}" placeholder="0"><span>heure(s)</span></div></label>
+      ${pauseMin(i.breaks) ? whenField(`data-f="when" name="w-${i.key}"`, whenOf(i.breaks)) : ''}
+      ${[...pb, ...i.issues.filter(() => !pb.length).map((x) => x.message)].map((x) => `<p class="warnt">• ${esc(x)}</p>`).join('')}
+      ${i.issues.length && !pb.length ? `<label class="check"><input type="checkbox" data-f="ok" ${i.ok ? 'checked' : ''}> C'est correct</label>` : ''}
+      ${exists ? '<p class="small">Remplacera la journée déjà enregistrée à cette date.</p>' : ''}
+    </section>`;
+  }).join('')}
+  <button class="btn big" data-a="savedraft" ${todo.length || !work.length ? 'disabled' : ''}>Enregistrer ${work.length} journée${work.length > 1 ? 's' : ''}</button>
+  <button class="btn line" data-a="redo">Revenir au texte</button>`;
+}
+
+function weekLine(e, d) {
+  const mon = mondayOf(e.date);
+  const others = D().shifts.filter((s) => s.id !== e.id && s.date >= mon && s.date <= addDays(mon, 6));
+  const days = computeDays([...others, { id: '__p', userId: 'me', date: e.date, start: e.start, end: e.end, breaks: pauseBreaks(e.pause, e.when) }], { params: versions() });
+  const w = days.reduce((x, y) => x + y.paidMin, 0); const me = days.find((x) => x.shiftId === '__p');
+  return row('Total de la semaine', H(w)) + (me?.overtimeMin ? `<p class="small warnt">Ce jour compte ${H(me.overtimeMin)} d'heures supplémentaires.</p>` : '');
+}
+V.jour = () => {
+  const e = S.edit;
+  let prev = '';
+  if (isValidISODate(e.date) && isValidHHMM(e.start) && isValidHHMM(e.end)) {
+    const d = computeDays([{ id: 'p', userId: 'me', date: e.date, start: e.start, end: e.end, breaks: pauseBreaks(e.pause, e.when) }], { params: versions() })[0];
+    prev = `<section class="card"><h3>Résultat</h3>${row('Heures payées', H(d.paidMin), 'big')}${d.nightMin ? row('dont nuit', H(d.nightMin)) : ''}${d.sundayMin ? row('dont dimanche', H(d.sundayMin)) : ''}${d.holidayMin ? row('dont jour férié', H(d.holidayMin)) : ''}${d.endsNextDay ? '<p class="small">Le poste se termine le lendemain.</p>' : ''}${weekLine(e, d)}</section>`;
+  }
+  return `<form class="card" id="f-day"><h3>${isValidISODate(e.date) ? dayLong(e.date) : 'Nouvelle journée'}</h3><p class="small">${e.id ? 'Modifiez les horaires de ce jour.' : 'Indiquez à quelle heure vous avez commencé et fini.'}</p>
+    <label>Date<input type="date" name="date" value="${esc(e.date)}"></label>
+    <div class="two"><label>Début<input type="time" name="start" value="${esc(e.start)}"></label><label>Fin<input type="time" name="end" value="${esc(e.end)}"></label></div>
+    <p class="small">Si la fin est plus tôt que le début (ex. 19:00 → 07:00), le poste finit le lendemain.</p>
+    <label>Pause non payée<span class="hint">En heures : 1, 1h30, 0,5…</span><div class="unit"><input name="pause" inputmode="decimal" value="${hoursText(e.pause)}" placeholder="0"><span>heure(s)</span></div></label>
+    ${e.pause ? whenField('name="when"', e.when) + PAUSE_HELP : ''}
+    <label><span>Note <span class="opt">(facultatif)</span></span><input name="note" value="${esc(e.note || '')}" placeholder="navire, quai…"></label></form>
+  ${prev}<button class="btn big" data-a="saveday">Enregistrer</button>${e.others ? `<p class="small center">Il y a ${e.others + 1} postes ce jour-là : celui-ci est le premier.</p>` : ''}${e.id ? '<button class="btn soft" data-a="addsame">Ajouter un 2e poste ce jour</button><button class="btn line danger" data-a="rest">Pas travaillé ce jour (repos)</button>' : ''}<button class="btn line" data-a="home">Annuler</button>`;
+};
+
+/* ====================== Affichage ====================== */
+const TABS = [['mois', 'Mes heures', '<path d="M4 6h16M4 12h16M4 18h10"/>'], ['salaire', 'Mon salaire', '<path d="M12 3v18M16.5 7.5c-1-1.3-2.6-2-4.5-2-2.5 0-4.5 1.3-4.5 3.2 0 4.3 9 2.3 9 6.6 0 1.9-2 3.2-4.5 3.2-2 0-3.6-.8-4.5-2.1"/>'], ['reglages', 'Réglages', '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>']];
+const TITLES = { coller: 'Coller mon planning', jour: 'Mes heures du jour' };
+function render() {
+  if (!D()) S.view = 'accueil';
+  $('#main').innerHTML = V[S.view]();
+  const inTab = TABS.some(([k]) => k === S.view);
+  $('#tabs').innerHTML = D() && inTab ? TABS.map(([k, l, ic]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${l}</button>`).join('') : '';
+  $('#top').innerHTML = TITLES[S.view] ? `<button class="back" data-a="home" aria-label="Retour">‹</button>${TITLES[S.view]}` : '';
+  $('#top').hidden = !TITLES[S.view];
+  document.body.dataset.view = S.view;
+}
+function go(v) { S.view = v; window.scrollTo(0, 0); render(); }
+function readDay() { const f = $('#f-day'); if (!f) return; Object.assign(S.edit, { date: f.date.value, start: f.start.value, end: f.end.value, pause: parseHours(f.pause.value) ?? S.edit.pause, note: f.note.value, when: f.querySelector('[name=when]:checked')?.value || S.edit.when || null }); if (parseHours(f.pause.value) === null) toast('Pause : écrivez par exemple 1 ou 1h30.', true); }
+
+function exportData() {
+  const m = month(); const name = D().name || 'Mes heures';
+  const notes = Object.fromEntries(D().shifts.map((s) => [s.id, s.note]));
+  return { m, name, notes };
+}
+
+/* ====================== Actions ====================== */
+document.addEventListener('click', (ev) => {
+  const g = ev.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
+  const b = ev.target.closest('[data-a]'); if (!b || b.disabled) return;
+  const ds = b.dataset; const card = b.closest('[data-k]');
+  const A = {
+    prev: () => { const i = S.ym.y * 12 + S.ym.m - 2; S.ym = { y: Math.floor(i / 12), m: (i % 12) + 1 }; render(); },
+    next: () => { const i = S.ym.y * 12 + S.ym.m; S.ym = { y: Math.floor(i / 12), m: (i % 12) + 1 }; render(); },
+    home: () => { S.draft = null; go('mois'); },
+    coller: () => { S.draft = null; go('coller'); },
+    wprev: () => { S.planText = $('#plan').value; S.week = addDays(S.week, -7); render(); },
+    wnext: () => { S.planText = $('#plan').value; S.week = addDays(S.week, 7); render(); },
+    analyse: () => {
+      const txt = $('#plan').value; S.planText = txt;
+      if (!txt.trim()) { toast('Collez d\'abord le texte de votre planning.', true); return; }
+      const days = parsePlanning(txt, { referenceDate: today(), weekStart: S.week, source: 'paste' });
+      if (!days.length) { toast('Aucune journée reconnue. Chaque ligne doit contenir un jour et des horaires, ex. « Lundi 7h45 - 19h00 ».', true); return; }
+      S.draft = days.map((d) => ({ ...d, breaks: pauseBreaks(pauseMin(d.breaks), null), ok: false, removed: false }));
+      window.scrollTo(0, 0); render();
+    },
+    redo: () => { S.draft = null; render(); },
+    rm: () => { S.draft.find((i) => i.key === card.dataset.k).removed = true; render(); },
+    savedraft: () => {
+      const work = S.draft.filter((i) => !i.removed && !i.rest);
+      const dates = new Set(work.map((i) => i.date));
+      const replaced = D().shifts.filter((s) => dates.has(s.date)).length;
+      D().shifts = D().shifts.filter((s) => !dates.has(s.date)).concat(work.map((i) => ({ id: uuid(), userId: 'me', date: i.date, start: i.start, end: i.end, breaks: i.breaks, source: 'paste' })));
+      save();
+      const first = work.map((i) => i.date).sort()[0];
+      S.ym = { y: +first.slice(0, 4), m: +first.slice(5, 7) }; S.draft = null; S.planText = '';
+      toast(`${work.length} journée${work.length > 1 ? 's' : ''} enregistrée${work.length > 1 ? 's' : ''}${replaced ? ` (${replaced} remplacée${replaced > 1 ? 's' : ''})` : ''}.`);
+      go('mois');
+    },
+    pickday: () => {
+      const list = D().shifts.filter((s) => s.date === ds.date);
+      if (list.length) { const s = list[0]; S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '', others: list.length - 1 }; }
+      else S.edit = { id: null, date: ds.date, start: '07:45', end: '19:00', pause: 0, note: '' };
+      go('jour');
+    },
+    addsame: () => { S.edit = { id: null, date: S.edit.date, start: '07:45', end: '19:00', pause: 0, note: '' }; render(); },
+    rest: async () => { if (!S.edit.id) { go('mois'); return; } if (!(await ask('Marquer ce jour en repos ?', 'Les horaires de ce jour seront supprimés.', 'Repos', true))) return; D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); toast('Jour passé en repos.'); go('mois'); },
+    newday: () => { S.edit = { id: null, date: today(), start: '07:45', end: '19:00', pause: 0, note: '' }; go('jour'); },
+    editday: () => { const s = D().shifts.find((x) => x.id === ds.id); S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '' }; go('jour'); },
+    saveday: () => {
+      readDay(); const e = S.edit;
+      if (!isValidISODate(e.date) || !isValidHHMM(e.start) || !isValidHHMM(e.end)) { toast('Indiquez la date, le début et la fin.', true); return; }
+      if (e.pause && !e.when) { toast('Indiquez si la pause est prise avant ou après 22h.', true); return; }
+      const shift = { id: e.id || uuid(), userId: 'me', date: e.date, start: e.start, end: e.end, breaks: pauseBreaks(e.pause, e.when), note: e.note.trim() || null, source: 'manual' };
+      D().shifts = D().shifts.filter((s) => s.id !== shift.id).concat(shift); save();
+      S.ym = { y: +e.date.slice(0, 4), m: +e.date.slice(5, 7) };
+      toast('Journée enregistrée.'); go('mois');
+    },
+    delday: async () => { if (!(await ask('Supprimer cette journée ?', dayLong(S.edit.date), 'Supprimer', true))) return; D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); toast('Journée supprimée.'); go('mois'); },
+    pdf: () => exportPdf(),
+    xlsx: () => exportXls(),
+    wipe: async () => { if (!(await ask('Effacer toutes vos données ?', 'Vos journées, réglages et montants seront supprimés définitivement.', 'Tout effacer', true))) return; store.data = null; await store.flush(); try { localStorage.removeItem(LS); } catch (e) {} go('accueil'); },
+  };
+  if (A[ds.a]) { ev.preventDefault(); A[ds.a](); }
+});
+
+document.addEventListener('submit', (ev) => {
+  ev.preventDefault(); const f = ev.target;
+  if (f.id === 'f-start') {
+    const cents = Math.round(num(f.rate.value) * 100);
+    if (!(cents > 0)) { toast('Indiquez votre taux horaire, ex. 12,31.', true); return; }
+    const p = defaultPayParams('2000-01-01', cents);
+    p.interim.ifmEnabled = p.interim.iccpEnabled = f.interim.checked;
+    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, rulesV: 3 };
+    save(); go('mois');
+  }
+  if (f.id === 'f-slip') {
+    const v = f.paid.value.trim(); const k = `${S.ym.y}-${S.ym.m}`;
+    if (v) D().slips[k] = Math.round(num(v) * 100); else delete D().slips[k];
+    save(); render();
+  }
+  if (f.id === 'f-set') {
+    const p = JSON.parse(JSON.stringify(current()));
+    const cents = Math.round(num(f.rate.value) * 100);
+    if (!(cents > 0)) { toast('Taux horaire invalide.', true); return; }
+    if (!isValidHHMM(f.nstart.value) || !isValidHHMM(f.nend.value)) { toast('Indiquez les heures de nuit.', true); return; }
+    p.hourlyRateCents = cents;
+    p.premiums = { ...p.premiums, sundayPct: num(f.sunday.value) || 100, holidayPct: num(f.holiday.value) || 100, nightPct: num(f.night.value) || 100 };
+    p.night = { start: f.nstart.value, end: f.nend.value };
+    const up = p.overtime.tranches[0]?.upToHours ?? 43;
+    p.overtime = { ...p.overtime, enabled: f.ot.checked, weeklyThresholdHours: num(f.thr.value) || 35, tranches: [{ upToHours: up, ratePct: num(f.t1.value) || 100 }, { upToHours: null, ratePct: num(f.t2.value) || 100 }] };
+    p.interim = { ...p.interim, ifmEnabled: f.ifm.checked, ifmPct: num(f.ifmPct.value) || 0, iccpEnabled: f.iccp.checked, iccpPct: num(f.iccpPct.value) || 0 };
+    p.net = { contributionsPct: num(f.contrib.value) || 0, withholdingTaxPct: num(f.pas.value) || 0 };
+    const n = new Date(); const from = `${n.getFullYear()}-${pad(n.getMonth() + 1)}-01`;
+    p.validFrom = from;
+    const vs = versions().filter((v) => v.validFrom !== from);
+    vs.push(p); D().params = vs;
+    D().name = f.elements.name.value.trim();
+    save(); toast('Réglages enregistrés.'); render();
+  }
+});
+
+document.addEventListener('change', (ev) => {
+  const el = ev.target; const card = el.closest('[data-k]');
+  if (card && S.draft) {
+    const it = S.draft.find((i) => i.key === card.dataset.k); const f = el.dataset.f;
+    if (f === 'pause') { const n = parseHours(el.value); if (n === null) { toast('Pause : écrivez par exemple 1 ou 1h30.', true); render(); return; } it.breaks = pauseBreaks(n, whenOf(it.breaks)); it.issues = it.issues.filter((x) => x.field !== 'break'); }
+    else if (f === 'when') { it.breaks = pauseBreaks(pauseMin(it.breaks), el.value); }
+    else if (f === 'ok') it.ok = el.checked;
+    else { it[f] = el.value || null; const clear = { date: ['date'], start: ['start', 'general'], end: ['end', 'general'] }[f] || []; it.issues = it.issues.filter((x) => !clear.includes(x.field)); }
+    render(); return;
+  }
+  if (el.form?.id === 'f-day') { readDay(); render(); }
+});
+
+/* ====================== Exports ====================== */
+async function exportPdf() {
+  if (!window.jspdf) { toast('Export indisponible pour le moment (connexion ?).', true); return; }
+  const { m, name, notes } = exportData();
+  const doc = new jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  doc.setFontSize(14); doc.text(`Relevé d'heures — ${monthLabel(m.year, m.month)}${D().name ? ' — ' + D().name : ''}`, 12, 14);
+  const rows = buildReleveRows(m, notes);
+  doc.autoTable({ startY: 20, head: [['Date', 'Jour', 'Début', 'Fin', 'Pause', 'Total jour', 'H. normales', 'H. majorées', 'Observations']], body: rows.map((r) => [r.date, r.jour, r.debut, r.fin, r.pause, r.total, r.normales, r.majorees, r.observations]),
+    styles: { fontSize: 7.5, cellPadding: 1.2 }, headStyles: { fillColor: [20, 54, 92] }, columnStyles: { 8: { cellWidth: 80 } },
+    didParseCell: (c) => { const r = rows[c.row.index]; if (c.section !== 'body' || !r) return; if (r.kind === 'week') { c.cell.styles.fillColor = [232, 238, 245]; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'month') { c.cell.styles.fillColor = [20, 54, 92]; c.cell.styles.textColor = 255; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'rest') c.cell.styles.textColor = 150; } });
+  const p = m.pay; const eur = (c) => euros(c).replace(/ /g, ' ');
+  doc.autoTable({ head: [['Salaire estimé', 'Base', 'Montant']], body: [...p.lines.map((l) => [l.label, l.base || '', eur(l.amountCents)]), ['Total brut estimé', '', eur(p.grossCents)], ['Cotisations estimées', '', '- ' + eur(p.contributionsCents)], ['Net estimé avant impôt', '', eur(p.netBeforeTaxCents)]], styles: { fontSize: 8 }, headStyles: { fillColor: [20, 54, 92] }, tableWidth: 150 });
+  doc.setFontSize(7); doc.text('Estimation personnelle — seul le bulletin de paie fait foi.', 12, doc.lastAutoTable.finalY + 6);
+  await download(exportFileName(m, name, 'pdf'), doc.output('blob'));
+}
+async function exportXls() {
+  if (!window.XLSX) { toast('Export indisponible pour le moment (connexion ?).', true); return; }
+  const { m, name, notes } = exportData();
+  const wb = XLSX.utils.book_new(); const ws = XLSX.utils.aoa_to_sheet(buildReleveSheet(m, name, notes));
+  ws['!cols'] = [18, 6, 7, 7, 9, 12, 13, 13, 40].map((w) => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, 'Relevé');
+  await download(exportFileName(m, name, 'xlsx'), new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+}
+
+/* ====================== Démarrage ====================== */
+// Règles de l'entreprise : nuit de 22 h à 5 h ; nuit, dimanche et férié payés double (sans cumul).
+// Heures sup : +25 % de la 36e à la 43e heure de la semaine, +50 % à partir de la 44e.
+function migrate() {
+  const d = store.data; if (!d || d.rulesV === 3) return;
+  for (const p of d.params) {
+    p.night = { start: '22:00', end: '05:00' };
+    p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, stacking: 'max' };
+    p.overtime = { ...p.overtime, enabled: true, weeklyThresholdHours: 35, tranches: [{ upToHours: 43, ratePct: 125 }, { upToHours: null, ratePct: 150 }], stacking: 'additive' };
+  }
+  d.rulesV = 3; store.save();
+}
+(async () => { await store.init(); migrate(); S.view = store.data ? 'mois' : 'accueil'; render(); })();
+}
+
+
+/* ====================== Installation et mises à jour ====================== */
+{
+  const box = document.getElementById('install');
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  let dismissed = false; try { dismissed = sessionStorage.getItem('install-no') === '1'; } catch (e) {}
+  const hide = () => { box.className = ''; try { sessionStorage.setItem('install-no', '1'); } catch (e) {} };
+  let deferred = null;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault(); deferred = e;
+    if (standalone || dismissed) return;
+    box.innerHTML = '<p>Installer « Mes heures » sur ce téléphone</p><button class="no" data-i="no" aria-label="Plus tard">✕</button><button class="go" data-i="go">Installer</button>';
+    box.className = 'show';
+  });
+  box.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-i]'); if (!t) return;
+    if (t.dataset.i === 'go' && deferred) { deferred.prompt(); const r = await deferred.userChoice; deferred = null; box.className = ''; if (r.outcome === 'accepted') toast('Application installée.'); }
+    else hide();
+  });
+  window.addEventListener('appinstalled', () => { box.className = ''; });
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (ios && !standalone && !dismissed) {
+    box.innerHTML = '<p>Pour installer : touchez <b>Partager</b> <span aria-hidden="true">⬆︎</span> puis <b>« Sur l\'écran d\'accueil »</b>.</p><button class="no" data-i="no" aria-label="Fermer">✕</button>';
+    box.className = 'show';
+  }
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {});
+  }
+}
+
+</script>
+</body>
+</html>
