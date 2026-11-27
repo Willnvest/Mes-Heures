@@ -1487,7 +1487,7 @@ V.accueil = () => {
     <h3>Pour commencer</h3>
     <label><span>Votre prénom <span class="opt">(facultatif)</span></span><input name="name" autocomplete="given-name"></label>
     <label>Votre taux horaire brut<span class="hint">Il figure sur votre contrat de mission ou votre bulletin.</span><div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label>
-    <label class="check"><input type="checkbox" name="interim" checked> Je suis intérimaire<span class="hint">Ajoute la prime de fin de mission (10&nbsp;%) et l'indemnité de congés payés (10&nbsp;%).</span></label>
+    <label class="check"><input type="checkbox" name="interim" checked> Je suis intérimaire<span class="hint">Affiche à part la prime de fin de mission (10&nbsp;%) et l'indemnité de congés payés (10&nbsp;%).</span></label>
     <button class="btn big">Commencer</button>
     <p class="small">Vos données restent privées : personne d'autre n'y a accès. Tout se modifie ensuite dans Réglages.</p>
   </form>`;
@@ -1565,6 +1565,11 @@ V.salaire = () => {
   return `<div class="mnav plain"><button class="arrow" data-a="prev">‹</button><span>${esc(monthLabel(S.ym.y, S.ym.m))}</span><button class="arrow" data-a="next">›</button></div>
   <section class="card total"><span>Salaire brut estimé</span><b>${euros(p.grossCents)}</b><span>Net estimé, avant impôt</span><b class="green">${euros(p.netBeforeTaxCents)}</b>
     <p class="small">C'est une estimation. Le montant officiel est celui de votre bulletin de paie.</p></section>
+  ${D().interim ? (() => { const ifm = Math.round(p.grossCents * prm.interim.ifmPct / 100); const iccp = Math.round((p.grossCents + ifm) * prm.interim.iccpPct / 100);
+    return `<section class="card"><h3>À percevoir en fin de mission</h3><p class="small">Ces primes ne figurent pas sur le bulletin du mois : l'agence les verse à la fin de la mission. Montants acquis ce mois-ci (bruts, estimés) :</p>
+    <div class="ln"><div><b>Prime de fin de mission (IFM)</b><small>${fr(prm.interim.ifmPct)}&nbsp;% du brut du mois</small></div><b>${euros(ifm)}</b></div>
+    <div class="ln"><div><b>Congés payés (ICCP)</b><small>${fr(prm.interim.iccpPct)}&nbsp;% du brut + IFM</small></div><b>${euros(iccp)}</b></div>
+    <div class="ln sum"><b>Total brut à venir</b><b>${euros(ifm + iccp)}</b></div></section>`; })() : ''}
   <section class="card"><h3>D'où vient ce montant</h3>
     ${p.lines.map((l) => `<div class="ln"><div><b>${esc(l.label.replace(/^IFM.*/, 'Prime de fin de mission (IFM)').replace(/^ICCP.*/, 'Congés payés (ICCP)'))}</b><small>${esc(explain[l.code] || '')}${l.base ? ` · ${esc(l.base)}` : ''}</small></div><b>${euros(l.amountCents)}</b></div>`).join('') || '<p class="small">Aucune heure ce mois-ci.</p>'}
     <div class="ln sum"><b>Total brut</b><b>${euros(p.grossCents)}</b></div>
@@ -1597,9 +1602,9 @@ V.reglages = () => {
     <label>À partir de<div class="unit"><input name="thr" inputmode="decimal" value="${fr(p.overtime.weeklyThresholdHours)}"><span>h/sem.</span></div></label>
     ${pct('t1', `Payées jusqu'à ${t1.upToHours ?? 43} h`, t1.ratePct)}${pct('t2', `Au-delà de ${t1.upToHours ?? 43} h`, t2.ratePct)}</section>
   <section class="card"><h3>Intérim</h3>
-    <label class="check"><input type="checkbox" name="ifm" ${p.interim.ifmEnabled ? 'checked' : ''}> Prime de fin de mission (IFM)</label>${pct('ifmPct', 'Taux IFM', p.interim.ifmPct)}
-    <label class="check"><input type="checkbox" name="iccp" ${p.interim.iccpEnabled ? 'checked' : ''}> Indemnité de congés payés (ICCP)</label>${pct('iccpPct', 'Taux ICCP', p.interim.iccpPct)}</section>
-  <section class="card"><h3>Du brut au net</h3>${pct('contrib', 'Cotisations sociales', p.net.contributionsPct, 'Pour être précis : brut moins net, divisé par le brut, sur un de vos bulletins.')}
+    <label class="check"><input type="checkbox" name="interim" ${D().interim ? 'checked' : ''}> Afficher l'IFM et les congés payés à percevoir en fin de mission<span class="hint">Ils ne sont pas comptés dans le salaire du mois, comme sur le bulletin.</span></label>
+    ${pct('ifmPct', 'Taux IFM (fin de mission)', p.interim.ifmPct)}${pct('iccpPct', 'Taux congés payés (ICCP)', p.interim.iccpPct)}</section>
+  <section class="card"><h3>Du brut au net</h3>${pct('contrib', 'Cotisations sociales', p.net.contributionsPct, '17,9 % d\'après le bulletin d\'octobre 2026 (heures sup moins taxées). À ajuster avec un autre bulletin si besoin.')}
     ${pct('pas', 'Impôt à la source', p.net.withholdingTaxPct, 'Taux indiqué sur votre bulletin (0 si vous ne savez pas).')}</section>
   <p class="small">Les changements s'appliquent à partir du mois en cours : les mois précédents gardent leurs anciens calculs.</p>
   <button class="btn big">Enregistrer</button></form>
@@ -1766,8 +1771,9 @@ document.addEventListener('submit', (ev) => {
     const cents = Math.round(num(f.rate.value) * 100);
     if (!(cents > 0)) { toast('Indiquez votre taux horaire, ex. 12,31.', true); return; }
     const p = defaultPayParams('2000-01-01', cents);
-    p.interim.ifmEnabled = p.interim.iccpEnabled = f.interim.checked;
-    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, rulesV: 3 };
+    p.interim.ifmEnabled = p.interim.iccpEnabled = false;
+    p.net.contributionsPct = 17.9;
+    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: f.interim.checked, rulesV: 4 };
     save(); go('mois');
   }
   if (f.id === 'f-slip') {
@@ -1785,7 +1791,8 @@ document.addEventListener('submit', (ev) => {
     p.night = { start: f.nstart.value, end: f.nend.value };
     const up = p.overtime.tranches[0]?.upToHours ?? 43;
     p.overtime = { ...p.overtime, enabled: f.ot.checked, weeklyThresholdHours: num(f.thr.value) || 35, tranches: [{ upToHours: up, ratePct: num(f.t1.value) || 100 }, { upToHours: null, ratePct: num(f.t2.value) || 100 }] };
-    p.interim = { ...p.interim, ifmEnabled: f.ifm.checked, ifmPct: num(f.ifmPct.value) || 0, iccpEnabled: f.iccp.checked, iccpPct: num(f.iccpPct.value) || 0 };
+    p.interim = { ...p.interim, ifmEnabled: false, ifmPct: num(f.ifmPct.value) || 0, iccpEnabled: false, iccpPct: num(f.iccpPct.value) || 0 };
+    D().interim = f.interim.checked;
     p.net = { contributionsPct: num(f.contrib.value) || 0, withholdingTaxPct: num(f.pas.value) || 0 };
     const n = new Date(); const from = `${n.getFullYear()}-${pad(n.getMonth() + 1)}-01`;
     p.validFrom = from;
@@ -1835,14 +1842,19 @@ async function exportXls() {
 /* ====================== Démarrage ====================== */
 // Règles de l'entreprise : nuit de 22 h à 5 h ; nuit, dimanche et férié payés double (sans cumul).
 // Heures sup : +25 % de la 36e à la 43e heure de la semaine, +50 % à partir de la 44e.
+// IFM et congés payés : versés en fin de mission, affichés à part. Retenues 17,9 % (bulletin d'octobre 2026).
 function migrate() {
-  const d = store.data; if (!d || d.rulesV === 3) return;
-  for (const p of d.params) {
+  const d = store.data; if (!d || d.rulesV === 4) return;
+  if ((d.rulesV || 0) < 4) {
+    if (d.interim === undefined) d.interim = d.params.some((p) => p.interim.ifmEnabled || p.interim.iccpEnabled);
+    for (const p of d.params) { p.interim = { ...p.interim, ifmEnabled: false, iccpEnabled: false }; p.net = { ...p.net, contributionsPct: 17.9 }; }
+  }
+  if ((d.rulesV || 0) < 3) for (const p of d.params) {
     p.night = { start: '22:00', end: '05:00' };
     p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, stacking: 'max' };
     p.overtime = { ...p.overtime, enabled: true, weeklyThresholdHours: 35, tranches: [{ upToHours: 43, ratePct: 125 }, { upToHours: null, ratePct: 150 }], stacking: 'additive' };
   }
-  d.rulesV = 3; store.save();
+  d.rulesV = 4; store.save();
 }
 (async () => { await store.init(); migrate(); S.view = store.data ? 'mois' : 'accueil'; render(); })();
 }
