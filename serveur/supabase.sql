@@ -24,3 +24,6 @@ language sql security definer set search_path = public, auth as $$
 $$;
 revoke all on function public.delete_my_account() from public, anon;
 grant execute on function public.delete_my_account() to authenticated;
+
+-- Droits d'accès à la table pour les utilisateurs connectés (sans cette ligne : « permission denied for table user_data »)
+grant select, insert, update, delete on table public.user_data to authenticated;
