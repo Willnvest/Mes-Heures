@@ -1448,6 +1448,9 @@ const store = {
   },
   /** Récupère les données du compte et les fusionne avec celles du téléphone (la version la plus récente gagne). */
   async pull() {
+    const pend = this.takePending();
+    if (pend && (!this.data || (pend.updatedAt || 0) > (this.data.updatedAt || 0))) { this.data = { ...pend, owner: this.user.id, dirty: true }; this.writeLocal(); }
+    if (pend) this.dropPending();
     const local = this.data;
     const mine = local && (!local.owner || local.owner === this.user.id);
     let row = null;
@@ -1496,7 +1499,20 @@ const store = {
     syncBadge();
   },
   async flush() { clearTimeout(this.timer); if (this.data?.dirty) await this.push(); },
-  forget() { clearTimeout(this.timer); this.data = null; this.user = null; try { localStorage.removeItem(LS); } catch (e) {} },
+  forget(keep = true) {
+    clearTimeout(this.timer);
+    try {
+      // Données pas encore envoyées : gardées sur le téléphone et renvoyées à la prochaine connexion de ce compte.
+      if (keep && this.data && this.data.dirty && this.user) localStorage.setItem(LS + ':attente:' + this.user.id, JSON.stringify(this.data));
+      localStorage.removeItem(LS);
+    } catch (e) {}
+    this.data = null; this.user = null;
+  },
+  takePending() {
+    const k = LS + ':attente:' + this.user.id;
+    try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : null; } catch (e) { return null; }
+  },
+  dropPending() { try { localStorage.removeItem(LS + ':attente:' + this.user.id); } catch (e) {} },
 };
 function syncBadge() {
   const el = document.getElementById('syncstate'); if (!el) return;
@@ -2027,18 +2043,18 @@ document.addEventListener('click', (ev) => {
     pdf: () => exportPdf(),
     xlsx: () => exportXls(),
     wipe: async () => { if (!(await ask('Effacer toutes vos données ?', 'Toutes vos journées, vos réglages et vos montants seront supprimés définitivement, sur ce téléphone et dans votre compte. Votre compte, lui, est gardé.', 'Tout effacer', true, { word: 'EFFACER' }))) return; try { if (sb && store.user) { const { error } = await sb.from('user_data').delete().eq('user_id', store.user.id); if (error) throw error; } } catch (e) { toast('Impossible d\'effacer en ligne (connexion ?). Réessayez.', true); return; }
-      store.data = null; store.writeLocal(); go('accueil'); },
+      store.dropPending(); store.data = null; store.writeLocal(); go('accueil'); },
     logout: async () => {
       await store.flush();
-      if (store.data?.dirty && !(await ask('Se déconnecter ?', 'Certaines modifications ne sont pas encore envoyées dans votre compte (pas de réseau). Elles seront perdues.', 'Me déconnecter', true))) return;
+      if (store.data?.dirty && !(await ask('Se déconnecter ?', 'Vos dernières données ne sont pas encore dans votre compte' + (store.err ? ` (${store.err})` : '') + '. Elles restent gardées sur ce téléphone et seront envoyées quand vous vous reconnecterez avec le même e-mail.', 'Me déconnecter'))) return;
       try { await sb.auth.signOut(); } catch (e) {}
-      store.forget(); S.view = 'compte'; render();
+      store.forget(); S.authMode = 'login'; S.view = 'compte'; render();
     },
     delaccount: async () => {
       if (!(await ask('Supprimer votre compte ?', 'Votre compte et tout votre historique seront effacés définitivement, sur ce téléphone et en ligne. Impossible de revenir en arrière.', 'Supprimer', true, { word: 'SUPPRIMER' }))) return;
       try { const { error } = await sb.rpc('delete_my_account'); if (error) throw error; } catch (e) { toast(authError(e), true); return; }
       try { await sb.auth.signOut(); } catch (e) {}
-      store.forget(); toast('Compte supprimé.'); S.view = 'compte'; render();
+      store.dropPending(); store.forget(false); toast('Compte supprimé.'); S.view = 'compte'; render();
     },
     authmode: () => { S.authMode = ds.v; render(); },
     forgot: async () => {
