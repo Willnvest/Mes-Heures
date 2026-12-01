@@ -106,6 +106,7 @@ label.filebtn{flex-direction:row;align-items:center;justify-content:center;font-
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="modal"></div>
 <div id="install" role="dialog" aria-label="Installer l'application"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
@@ -1423,35 +1424,92 @@ function exportFileName(m, employeeName, ext) {
 }
 
 {
-/* ====================== Sauvegarde ====================== */
+/* ====================== Compte et synchronisation (Supabase) ====================== */
+// Les données sont gardées sur le téléphone ET dans le compte de l'utilisateur :
+// après une réinstallation ou un changement de téléphone, il se reconnecte et retrouve tout.
+// La table « user_data » est protégée : chacun ne peut lire et modifier que sa propre ligne.
+const SB_URL = 'https://mrkplkaornwpowbfyhhy.supabase.co';
+const SB_KEY = 'sb_publishable_puRUUzZDzQfINhntLzO5yg_eDUlKa5P';
 const LS = 'mes-heures:v2';
+const sb = window.supabase?.createClient ? window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
 const store = {
-  data: null, ref: null, timer: null, writing: false, again: false,
+  data: null, user: null, timer: null, pushing: false, again: false, status: 'ok',
+  readLocal() { try { const r = localStorage.getItem(LS); return r ? JSON.parse(r) : null; } catch (e) { return null; } },
+  writeLocal() { try { if (this.data) localStorage.setItem(LS, JSON.stringify(this.data)); else localStorage.removeItem(LS); } catch (e) {} },
   async init() {
-    try { const raw = localStorage.getItem(LS); if (raw) this.data = JSON.parse(raw); } catch (e) {}
+    this.data = this.readLocal();
+    if (!sb) { this.status = 'offline'; return; }
+    try { const { data } = await sb.auth.getSession(); this.user = data.session?.user || null; } catch (e) { this.user = null; }
+    if (this.user) await this.pull();
+  },
+  /** Récupère les données du compte et les fusionne avec celles du téléphone (la version la plus récente gagne). */
+  async pull() {
+    const local = this.data;
+    const mine = local && (!local.owner || local.owner === this.user.id);
+    let row = null;
     try {
-      const to = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), 6000))]);
-      const db = await to(window.claude?.use ? claude.use('db') : Promise.resolve(null));
-      const user = await to(window.claude?.use ? claude.use('user') : Promise.resolve(null));
-      const id = user ? await to(user.id()) : null;
-      if (db && id) {
-        this.ref = db.doc('data/users/' + id + '/heures');
-        const snap = await to(this.ref.get());
-        if (snap && snap.exists && typeof snap.data()?.state === 'string') this.data = JSON.parse(snap.data().state);
-      }
-    } catch (e) {}
+      const res = await sb.from('user_data').select('state, updated_at').eq('user_id', this.user.id).maybeSingle();
+      if (res.error) throw res.error;
+      row = res.data;
+    } catch (e) {
+      this.status = 'offline';
+      if (!mine) this.data = null; // données d'un autre compte : on ne les montre pas
+      return;
+    }
+    this.status = 'ok';
+    if (row && row.state) {
+      const remoteTime = Date.parse(row.updated_at) || 0;
+      if (mine && local.dirty && (local.updatedAt || 0) > remoteTime) { this.data = local; this.data.owner = this.user.id; await this.push(); return; }
+      this.data = { ...row.state, owner: this.user.id, dirty: false };
+      this.writeLocal();
+    } else if (mine && local) {
+      this.data = local; this.data.owner = this.user.id; this.data.updatedAt = this.data.updatedAt || Date.now();
+      await this.push(); // première connexion : on envoie les données déjà saisies sur ce téléphone
+    } else {
+      this.data = null; this.writeLocal();
+    }
   },
-  save() { try { localStorage.setItem(LS, JSON.stringify(this.data)); } catch (e) {} clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 600); },
-  async flush() {
-    const json = JSON.stringify(this.data);
-    try { localStorage.setItem(LS, json); } catch (e) {}
-    if (!this.ref) return;
-    if (this.writing) { this.again = true; return; }
-    this.writing = true;
-    try { await this.ref.set({ state: json }); } catch (e) {}
-    this.writing = false;
-    if (this.again) { this.again = false; this.flush(); }
+  save() {
+    if (!this.data) return;
+    this.data.updatedAt = Date.now(); this.data.dirty = true;
+    if (this.user) this.data.owner = this.user.id;
+    this.writeLocal();
+    clearTimeout(this.timer); this.timer = setTimeout(() => this.push(), 800);
   },
+  async push() {
+    if (!sb || !this.user || !this.data) return;
+    if (this.pushing) { this.again = true; return; }
+    this.pushing = true;
+    const { dirty, ...state } = this.data;
+    try {
+      const { error } = await sb.from('user_data').upsert({ user_id: this.user.id, state, updated_at: new Date(this.data.updatedAt || Date.now()).toISOString() });
+      if (error) throw error;
+      if (this.data && (this.data.updatedAt || 0) <= (state.updatedAt || 0)) { this.data.dirty = false; this.writeLocal(); }
+      this.status = 'ok';
+    } catch (e) { this.status = 'offline'; }
+    this.pushing = false;
+    if (this.again) { this.again = false; await this.push(); }
+    syncBadge();
+  },
+  async flush() { clearTimeout(this.timer); if (this.data?.dirty) await this.push(); },
+  forget() { clearTimeout(this.timer); this.data = null; this.user = null; try { localStorage.removeItem(LS); } catch (e) {} },
+};
+function syncBadge() {
+  const el = document.getElementById('syncstate'); if (!el) return;
+  el.textContent = !store.user ? '' : store.data?.dirty ? (navigator.onLine ? 'Synchronisation…' : 'Hors connexion : sera envoyé au retour du réseau') : 'Enregistré dans votre compte ✓';
+}
+window.addEventListener('online', () => { store.push(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') store.flush(); else if (store.user) { const before = store.data?.updatedAt; store.pull().then(() => { migrate(); if (store.data?.updatedAt !== before) render(); syncBadge(); }); } });
+
+const authError = (e) => {
+  const m = String(e?.message || e || '');
+  if (/invalid login credentials/i.test(m)) return 'E-mail ou mot de passe incorrect.';
+  if (/email not confirmed/i.test(m)) return 'Confirmez d\'abord votre e-mail : ouvrez le lien reçu par mail.';
+  if (/already registered|already exists/i.test(m)) return 'Un compte existe déjà avec cet e-mail : connectez-vous.';
+  if (/password should be at least|weak password/i.test(m)) return 'Mot de passe trop court : 8 caractères minimum.';
+  if (/rate limit|too many/i.test(m)) return 'Trop de tentatives : réessayez dans quelques minutes.';
+  if (/fetch|network|failed/i.test(m)) return 'Pas de connexion Internet : réessayez quand le réseau revient.';
+  return m || 'Une erreur est survenue.';
 };
 
 /* ====================== Outils ====================== */
@@ -1545,6 +1603,23 @@ function applyAgency(d) {
 }
 const agencyOptions = (sel) => Object.entries(AGENCIES).map(([k, a]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${a.name}${!a.ready && k !== 'autre' ? ' (réglages en préparation)' : ''}</option>`).join('');
 
+V.compte = () => {
+  const signup = S.authMode === 'signup';
+  return `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1>
+    <p class="lead">Vos heures et votre salaire estimé. Votre compte garde tout votre historique, même si vous changez de téléphone.</p></div>
+  <div class="seg3"><button class="${!signup ? 'on' : ''}" data-a="authmode" data-v="login">J'ai un compte</button><button class="${signup ? 'on' : ''}" data-a="authmode" data-v="signup">Créer un compte</button></div>
+  <form class="card" id="f-auth">
+    <h3>${signup ? 'Créer mon compte' : 'Me connecter'}</h3>
+    <label>E-mail<input name="email" type="email" autocomplete="email" required value="${esc(S.authEmail || '')}"></label>
+    <label>Mot de passe${signup ? '<span class="hint">8 caractères minimum. Notez-le : il servira à retrouver vos données.</span>' : ''}<input name="pw" type="password" minlength="8" autocomplete="${signup ? 'new-password' : 'current-password'}" required></label>
+    <button class="btn big" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Patientez…' : signup ? 'Créer mon compte' : 'Me connecter'}</button>
+    ${!signup ? '<button type="button" class="btn line" data-a="forgot">Mot de passe oublié</button>' : ''}
+    <p class="small">Vos données ne sont visibles que par vous.</p>
+  </form>`;
+};
+V.newpass = () => `<form class="card" id="f-newpass" style="margin-top:24px"><h3>Nouveau mot de passe</h3>
+  <label>Choisissez un nouveau mot de passe<input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
+  <button class="btn big">Enregistrer</button></form>`;
 V.accueil = () => {
   const p = defaultPayParams();
   return `<div class="welcome">
@@ -1692,13 +1767,18 @@ V.reglages = () => {
     ${pct('pas', 'Impôt à la source', p.net.withholdingTaxPct, 'Taux indiqué sur votre bulletin (0 si vous ne savez pas).')}</section>
   <p class="small">Les changements s'appliquent à partir du mois en cours : les mois précédents gardent leurs anciens calculs.</p>
   <button class="btn big">Enregistrer</button></form>
-  <section class="card"><h3>Mes données</h3>
-    <p class="small">Vos journées restent enregistrées sur ce téléphone, même après les mises à jour. Pour changer de téléphone ou par sécurité, gardez une copie.</p>
+  <section class="card"><h3>Mon compte</h3>
+    <p><b>${esc(store.user?.email || '')}</b></p><p class="small" id="syncstate"></p>
+    <p class="small">Vos journées sont enregistrées sur ce téléphone et dans votre compte. Après une réinstallation ou sur un autre téléphone, connectez-vous avec le même e-mail : tout votre historique revient.</p>
+    <button class="btn soft" data-a="logout">Me déconnecter</button></section>
+  <section class="card"><h3>Copie de secours</h3>
+    <p class="small">En plus du compte, vous pouvez garder une copie dans un fichier.</p>
     <div class="two"><button class="btn soft" data-a="backup">Sauvegarder</button><label class="btn soft filebtn">Restaurer<input type="file" id="restore" accept=".json,application/json" hidden></label></div>
     ${D().lastBackup ? `<p class="small">Dernière sauvegarde : ${esc(new Date(D().lastBackup).toLocaleDateString('fr-FR'))}</p>` : ''}</section>
   <section class="card"><h3>Partager l'application</h3><p class="small">Envoyez ce lien à un collègue : il installe l'application et démarre avec un calendrier vide.</p>
     <p><b>${esc(APP_URL)}</b></p><button class="btn soft" data-a="share">Partager le lien</button></section>
-  <button class="btn line danger" data-a="wipe">Effacer toutes mes données</button>`;
+  <button class="btn line danger" data-a="wipe">Effacer toutes mes données</button>
+  <button class="btn line danger" data-a="delaccount">Supprimer mon compte</button>`;
 };
 
 V.coller = () => {
@@ -1778,13 +1858,15 @@ V.jour = () => {
 const TABS = [['mois', 'Mes heures', '<path d="M4 6h16M4 12h16M4 18h10"/>'], ['salaire', 'Mon salaire', '<path d="M12 3v18M16.5 7.5c-1-1.3-2.6-2-4.5-2-2.5 0-4.5 1.3-4.5 3.2 0 4.3 9 2.3 9 6.6 0 1.9-2 3.2-4.5 3.2-2 0-3.6-.8-4.5-2.1"/>'], ['reglages', 'Réglages', '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>']];
 const TITLES = { coller: 'Coller mon planning', jour: 'Mes heures du jour', releve: 'Télécharger mon relevé' };
 function render() {
-  if (!D()) S.view = 'accueil';
+  if (sb && !store.user && S.view !== 'newpass') S.view = 'compte';
+  else if (S.view === 'compte' || (!D() && S.view !== 'newpass')) S.view = D() ? 'mois' : 'accueil';
   $('#main').innerHTML = V[S.view]();
   const inTab = TABS.some(([k]) => k === S.view);
   $('#tabs').innerHTML = D() && inTab ? TABS.map(([k, l, ic]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${l}</button>`).join('') : '';
   $('#top').innerHTML = TITLES[S.view] ? `<button class="back" data-a="home" aria-label="Retour">‹</button>${TITLES[S.view]}` : '';
   $('#top').hidden = !TITLES[S.view];
   document.body.dataset.view = S.view;
+  syncBadge();
 }
 function go(v) { S.view = v; window.scrollTo(0, 0); render(); }
 function readDay() { const f = $('#f-day'); if (!f) return; Object.assign(S.edit, { date: f.date.value, start: f.start.value, end: f.end.value, pause: parseHours(f.pause.value) ?? S.edit.pause, note: f.note.value, when: f.querySelector('[name=when]:checked')?.value || S.edit.when || null }); if (parseHours(f.pause.value) === null) toast('Pause : écrivez par exemple 1 ou 1h30.', true); }
@@ -1869,13 +1951,59 @@ document.addEventListener('click', (ev) => {
     rxlsx: () => releveDownload('xlsx'),
     pdf: () => exportPdf(),
     xlsx: () => exportXls(),
-    wipe: async () => { if (!(await ask('Effacer toutes vos données ?', 'Vos journées, réglages et montants seront supprimés définitivement.', 'Tout effacer', true))) return; store.data = null; await store.flush(); try { localStorage.removeItem(LS); } catch (e) {} go('accueil'); },
+    wipe: async () => { if (!(await ask('Effacer toutes vos données ?', 'Vos journées, réglages et montants seront supprimés définitivement.', 'Tout effacer', true))) return; try { if (sb && store.user) { const { error } = await sb.from('user_data').delete().eq('user_id', store.user.id); if (error) throw error; } } catch (e) { toast('Impossible d\'effacer en ligne (connexion ?). Réessayez.', true); return; }
+      store.data = null; store.writeLocal(); go('accueil'); },
+    logout: async () => {
+      await store.flush();
+      if (store.data?.dirty && !(await ask('Se déconnecter ?', 'Certaines modifications ne sont pas encore envoyées dans votre compte (pas de réseau). Elles seront perdues.', 'Me déconnecter', true))) return;
+      try { await sb.auth.signOut(); } catch (e) {}
+      store.forget(); S.view = 'compte'; render();
+    },
+    delaccount: async () => {
+      if (!(await ask('Supprimer votre compte ?', 'Votre compte et tout votre historique seront effacés définitivement, sur ce téléphone et en ligne.', 'Supprimer', true))) return;
+      try { const { error } = await sb.rpc('delete_my_account'); if (error) throw error; } catch (e) { toast(authError(e), true); return; }
+      try { await sb.auth.signOut(); } catch (e) {}
+      store.forget(); toast('Compte supprimé.'); S.view = 'compte'; render();
+    },
+    authmode: () => { S.authMode = ds.v; render(); },
+    forgot: async () => {
+      const email = $('#f-auth').email.value.trim();
+      if (!email) { toast('Indiquez d\'abord votre e-mail.', true); return; }
+      try { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL }); if (error) throw error; toast('E-mail envoyé : ouvrez le lien pour choisir un nouveau mot de passe.'); }
+      catch (e) { toast(authError(e), true); }
+    },
   };
   if (A[ds.a]) { ev.preventDefault(); A[ds.a](); }
 });
 
-document.addEventListener('submit', (ev) => {
+document.addEventListener('submit', async (ev) => {
   ev.preventDefault(); const f = ev.target;
+  if (f.id === 'f-auth') {
+    const email = f.email.value.trim(), pw = f.pw.value; S.authEmail = email;
+    if (pw.length < 8) { toast('Mot de passe : 8 caractères minimum.', true); return; }
+    S.busy = true; render();
+    try {
+      if (S.authMode === 'signup') {
+        const { data, error } = await sb.auth.signUp({ email, password: pw, options: { emailRedirectTo: APP_URL } });
+        if (error) throw error;
+        if (!data.session) { S.busy = false; S.authMode = 'login'; render(); toast('Compte créé : confirmez votre e-mail avec le lien reçu, puis connectez-vous.'); return; }
+        store.user = data.session.user;
+      } else {
+        const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
+        if (error) throw error;
+        store.user = data.user;
+      }
+      await store.pull(); migrate();
+      S.busy = false; S.view = store.data ? 'mois' : 'accueil'; render();
+      if (store.data) toast('Connecté : votre historique est à jour.');
+    } catch (e) { S.busy = false; render(); toast(authError(e), true); }
+    return;
+  }
+  if (f.id === 'f-newpass') {
+    try { const { error } = await sb.auth.updateUser({ password: f.pw.value }); if (error) throw error; toast('Mot de passe modifié.'); S.view = store.data ? 'mois' : 'accueil'; render(); }
+    catch (e) { toast(authError(e), true); }
+    return;
+  }
   if (f.id === 'f-start') {
     const cents = Math.round(num(f.rate.value) * 100);
     if (!(cents > 0)) { toast('Indiquez votre taux horaire, ex. 12,31.', true); return; }
@@ -2060,7 +2188,12 @@ function migrate() {
   if (ag && ag.ready && !d.custom && (d.agencyVersion || 0) < ag.version) { applyAgency(d); store.save(); }
 }
 (async () => { try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch (e) {}
-  await store.init(); migrate(); S.view = store.data ? 'mois' : 'accueil'; render(); })();
+  if (sb) sb.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY') { store.user = session?.user || store.user; S.view = 'newpass'; render(); }
+  });
+  const recovering = /type=recovery/.test(location.hash);
+  await store.init(); migrate();
+  S.view = recovering ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); syncBadge(); })();
 }
 
 

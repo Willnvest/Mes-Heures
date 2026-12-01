@@ -1,0 +1,772 @@
+{
+/* ====================== Compte et synchronisation (Supabase) ====================== */
+// Les données sont gardées sur le téléphone ET dans le compte de l'utilisateur :
+// après une réinstallation ou un changement de téléphone, il se reconnecte et retrouve tout.
+// La table « user_data » est protégée : chacun ne peut lire et modifier que sa propre ligne.
+const SB_URL = 'https://mrkplkaornwpowbfyhhy.supabase.co';
+const SB_KEY = 'sb_publishable_puRUUzZDzQfINhntLzO5yg_eDUlKa5P';
+const LS = 'mes-heures:v2';
+const sb = window.supabase?.createClient ? window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
+const store = {
+  data: null, user: null, timer: null, pushing: false, again: false, status: 'ok',
+  readLocal() { try { const r = localStorage.getItem(LS); return r ? JSON.parse(r) : null; } catch (e) { return null; } },
+  writeLocal() { try { if (this.data) localStorage.setItem(LS, JSON.stringify(this.data)); else localStorage.removeItem(LS); } catch (e) {} },
+  async init() {
+    this.data = this.readLocal();
+    if (!sb) { this.status = 'offline'; return; }
+    try { const { data } = await sb.auth.getSession(); this.user = data.session?.user || null; } catch (e) { this.user = null; }
+    if (this.user) await this.pull();
+  },
+  /** Récupère les données du compte et les fusionne avec celles du téléphone (la version la plus récente gagne). */
+  async pull() {
+    const local = this.data;
+    const mine = local && (!local.owner || local.owner === this.user.id);
+    let row = null;
+    try {
+      const res = await sb.from('user_data').select('state, updated_at').eq('user_id', this.user.id).maybeSingle();
+      if (res.error) throw res.error;
+      row = res.data;
+    } catch (e) {
+      this.status = 'offline';
+      if (!mine) this.data = null; // données d'un autre compte : on ne les montre pas
+      return;
+    }
+    this.status = 'ok';
+    if (row && row.state) {
+      const remoteTime = Date.parse(row.updated_at) || 0;
+      if (mine && local.dirty && (local.updatedAt || 0) > remoteTime) { this.data = local; this.data.owner = this.user.id; await this.push(); return; }
+      this.data = { ...row.state, owner: this.user.id, dirty: false };
+      this.writeLocal();
+    } else if (mine && local) {
+      this.data = local; this.data.owner = this.user.id; this.data.updatedAt = this.data.updatedAt || Date.now();
+      await this.push(); // première connexion : on envoie les données déjà saisies sur ce téléphone
+    } else {
+      this.data = null; this.writeLocal();
+    }
+  },
+  save() {
+    if (!this.data) return;
+    this.data.updatedAt = Date.now(); this.data.dirty = true;
+    if (this.user) this.data.owner = this.user.id;
+    this.writeLocal();
+    clearTimeout(this.timer); this.timer = setTimeout(() => this.push(), 800);
+  },
+  async push() {
+    if (!sb || !this.user || !this.data) return;
+    if (this.pushing) { this.again = true; return; }
+    this.pushing = true;
+    const { dirty, ...state } = this.data;
+    try {
+      const { error } = await sb.from('user_data').upsert({ user_id: this.user.id, state, updated_at: new Date(this.data.updatedAt || Date.now()).toISOString() });
+      if (error) throw error;
+      if (this.data && (this.data.updatedAt || 0) <= (state.updatedAt || 0)) { this.data.dirty = false; this.writeLocal(); }
+      this.status = 'ok';
+    } catch (e) { this.status = 'offline'; }
+    this.pushing = false;
+    if (this.again) { this.again = false; await this.push(); }
+    syncBadge();
+  },
+  async flush() { clearTimeout(this.timer); if (this.data?.dirty) await this.push(); },
+  forget() { clearTimeout(this.timer); this.data = null; this.user = null; try { localStorage.removeItem(LS); } catch (e) {} },
+};
+function syncBadge() {
+  const el = document.getElementById('syncstate'); if (!el) return;
+  el.textContent = !store.user ? '' : store.data?.dirty ? (navigator.onLine ? 'Synchronisation…' : 'Hors connexion : sera envoyé au retour du réseau') : 'Enregistré dans votre compte ✓';
+}
+window.addEventListener('online', () => { store.push(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') store.flush(); else if (store.user) { const before = store.data?.updatedAt; store.pull().then(() => { migrate(); if (store.data?.updatedAt !== before) render(); syncBadge(); }); } });
+
+const authError = (e) => {
+  const m = String(e?.message || e || '');
+  if (/invalid login credentials/i.test(m)) return 'E-mail ou mot de passe incorrect.';
+  if (/email not confirmed/i.test(m)) return 'Confirmez d\'abord votre e-mail : ouvrez le lien reçu par mail.';
+  if (/already registered|already exists/i.test(m)) return 'Un compte existe déjà avec cet e-mail : connectez-vous.';
+  if (/password should be at least|weak password/i.test(m)) return 'Mot de passe trop court : 8 caractères minimum.';
+  if (/rate limit|too many/i.test(m)) return 'Trop de tentatives : réessayez dans quelques minutes.';
+  if (/fetch|network|failed/i.test(m)) return 'Pas de connexion Internet : réessayez quand le réseau revient.';
+  return m || 'Une erreur est survenue.';
+};
+
+/* ====================== Outils ====================== */
+const APP_URL = 'https://willnvest.github.io/Mes-Heures/';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const H = (m) => formatDuration(m);
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const num = (v) => Number(String(v).replace(',', '.').replace(/[^\d.-]/g, ''));
+const fr = (n) => String(n).replace('.', ',');
+const dayLong = (iso) => { const s = `${FR_WEEKDAYS[weekdayOf(iso)]} ${+iso.slice(8, 10)} ${FR_MONTHS[+iso.slice(5, 7) - 1]}`; return s[0].toUpperCase() + s.slice(1); };
+const dayShort = (iso) => `${FR_WEEKDAYS_SHORT[weekdayOf(iso)]} ${iso.slice(8, 10)}`;
+/** « 1 », « 1,5 », « 1h30 », « 1:30 », « 0h45 » → minutes (null si illisible). */
+function parseHours(txt) {
+  const s = String(txt || '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!s || s === '0') return 0;
+  let m = /^(\d{1,2})(?:[h:](\d{1,2})?)?$/.exec(s);
+  if (m) { const mi = m[2] ? +m[2] : 0; return mi < 60 ? +m[1] * 60 + mi : null; }
+  m = /^(\d{1,2})[.,](\d{1,2})$/.exec(s);
+  if (m) return Math.round(num(s) * 60);
+  m = /^(\d{1,3})(?:min|mn|m)$/.exec(s);
+  return m ? +m[1] : null;
+}
+const hoursText = (min) => (min ? `${Math.floor(min / 60)}h${min % 60 ? pad(min % 60) : ''}` : '');
+const whenOf = (br) => (br || []).find((b) => b.when)?.when || null;
+const pauseBreaks = (min, when) => (min ? [{ durationMin: min, normalRate: true, when }] : []);
+const whenField = (attr, when) => `<fieldset class="when"><legend>La pause est prise :</legend><label class="radio"><input type="radio" ${attr} value="avant22" ${when === 'avant22' ? 'checked' : ''}> avant 22h</label><label class="radio"><input type="radio" ${attr} value="apres22" ${when === 'apres22' ? 'checked' : ''}> après 22h</label></fieldset>`;
+const PAUSE_HELP = '<p class="small">La pause est retirée comme une heure normale. Prise après 22h, elle n\'enlève qu\'1 heure de salaire, pas 2 : vos heures de nuit restent payées double.</p>';
+const pauseMin = (br) => (br || []).reduce((a, b) => a + (b.durationMin || (b.start && b.end ? ((parseHHMM(b.end) - parseHHMM(b.start) + 1440) % 1440) : 0)), 0);
+let toastT;
+function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'show' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => (t.className = ''), 3500); }
+function ask(title, text, ok, danger) {
+  return new Promise((res) => {
+    const m = $('#modal');
+    m.innerHTML = `<div class="sheet"><h3>${esc(title)}</h3><p>${esc(text)}</p><div class="two"><button class="btn line" data-r="0">Annuler</button><button class="btn ${danger ? 'red' : ''}" data-r="1">${esc(ok)}</button></div></div>`;
+    m.className = 'show';
+    m.onclick = (e) => { const r = e.target.closest('[data-r]'); if (!r && e.target !== m) return; m.className = ''; res(r?.dataset.r === '1'); };
+  });
+}
+async function download(name, blob) {
+  try { const dl = await claude.use('downloads'); if (dl) { await dl.save({ filename: name, data: blob }); return; } } catch (e) { if (e?.code) return; }
+  try { const url = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = url; l.download = name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000); }
+  catch (e) { toast('Le téléchargement n\'est pas possible ici.', true); }
+}
+
+/* ====================== Données ====================== */
+const S = { view: 'mois', ym: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 }, draft: null, edit: null, week: mondayOf(today()) };
+const D = () => store.data;
+const versions = () => D().params;
+const current = () => resolveParams(versions(), today());
+function month() { return computeMonth(D().shifts, versions(), S.ym.y, S.ym.m); }
+function save() { store.save(); }
+
+/* ====================== Écrans ====================== */
+const V = {};
+
+/* ====================== Agences d'intérim (réglages prédéfinis) ====================== */
+// Pour ajouter une agence : une entrée ici. Les personnes qui ont choisi cette agence et n'ont pas
+// modifié leurs réglages reçoivent automatiquement la nouvelle version (champ « version »).
+const AGENCIES = {
+  accesud: {
+    name: 'Accesud', version: 1, ready: true,
+    note: 'Réglages vérifiés sur un bulletin et un relevé Accesud (octobre 2026).',
+    apply(p) {
+      p.night = { start: '22:00', end: '05:00' };
+      p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 150, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] };
+      p.overtime = { ...p.overtime, enabled: false };
+      p.breaksPaid = false; p.startRoundUpToHour = true;
+      p.interim = { ...p.interim, ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 };
+      p.net = { ...p.net, contributionsPct: 17.9 };
+    },
+  },
+  adecco: { name: 'Adecco', version: 0, ready: false },
+  manpower: { name: 'Manpower', version: 0, ready: false },
+  autre: { name: 'Autre agence', version: 0, ready: false },
+};
+/** Réglages de départ pour une agence pas encore définie : règles courantes, à ajuster dans Réglages. */
+function genericRules(p) {
+  p.night = { start: '22:00', end: '05:00' };
+  p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 100, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] };
+  p.overtime = { ...p.overtime, enabled: true, weeklyThresholdHours: 35, tranches: [{ upToHours: 43, ratePct: 125 }, { upToHours: null, ratePct: 150 }], stacking: 'additive' };
+  p.breaksPaid = false; p.startRoundUpToHour = false;
+  p.interim = { ...p.interim, ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 };
+  p.net = { ...p.net, contributionsPct: 22 };
+}
+/** Applique les règles de l'agence à toutes les versions (le taux horaire de chacun est conservé). */
+function applyAgency(d) {
+  const ag = AGENCIES[d.agency] || AGENCIES.autre;
+  for (const p of d.params) (ag.ready ? ag.apply : genericRules)(p);
+  d.agencyVersion = ag.version; d.custom = false;
+}
+const agencyOptions = (sel) => Object.entries(AGENCIES).map(([k, a]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${a.name}${!a.ready && k !== 'autre' ? ' (réglages en préparation)' : ''}</option>`).join('');
+
+V.compte = () => {
+  const signup = S.authMode === 'signup';
+  return `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1>
+    <p class="lead">Vos heures et votre salaire estimé. Votre compte garde tout votre historique, même si vous changez de téléphone.</p></div>
+  <div class="seg3"><button class="${!signup ? 'on' : ''}" data-a="authmode" data-v="login">J'ai un compte</button><button class="${signup ? 'on' : ''}" data-a="authmode" data-v="signup">Créer un compte</button></div>
+  <form class="card" id="f-auth">
+    <h3>${signup ? 'Créer mon compte' : 'Me connecter'}</h3>
+    <label>E-mail<input name="email" type="email" autocomplete="email" required value="${esc(S.authEmail || '')}"></label>
+    <label>Mot de passe${signup ? '<span class="hint">8 caractères minimum. Notez-le : il servira à retrouver vos données.</span>' : ''}<input name="pw" type="password" minlength="8" autocomplete="${signup ? 'new-password' : 'current-password'}" required></label>
+    <button class="btn big" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Patientez…' : signup ? 'Créer mon compte' : 'Me connecter'}</button>
+    ${!signup ? '<button type="button" class="btn line" data-a="forgot">Mot de passe oublié</button>' : ''}
+    <p class="small">Vos données ne sont visibles que par vous.</p>
+  </form>`;
+};
+V.newpass = () => `<form class="card" id="f-newpass" style="margin-top:24px"><h3>Nouveau mot de passe</h3>
+  <label>Choisissez un nouveau mot de passe<input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
+  <button class="btn big">Enregistrer</button></form>`;
+V.accueil = () => {
+  const p = defaultPayParams();
+  return `<div class="welcome">
+    <div class="mark">${LOGO}</div>
+    <h1>Mes heures</h1>
+    <p class="lead">Collez votre planning, l'application compte vos heures et estime votre salaire.</p>
+    <ol class="steps"><li><span><b>Collez</b> le planning que vous recevez (texte copié du message ou du mail).</span></li><li><span><b>Vérifiez</b> les journées reconnues et corrigez si besoin.</span></li><li><span><b>Consultez</b> vos heures du mois et votre salaire estimé.</span></li></ol>
+  </div>
+  <form class="card" id="f-start">
+    <h3>Pour commencer</h3>
+    <label><span>Votre prénom <span class="opt">(facultatif)</span></span><input name="name" autocomplete="given-name"></label>
+    <label>Votre taux horaire brut<span class="hint">Il figure sur votre contrat de mission ou votre bulletin.</span><div class="unit"><input name="rate" inputmode="decimal" placeholder="ex. 12,31" required><span>€ / h</span></div></label>
+    <label>Votre agence d'intérim<span class="hint">L'application applique ses règles de paie. Vous pourrez tout ajuster dans Réglages.</span><select name="agency">${agencyOptions('accesud')}</select></label>
+    <button class="btn big">Commencer</button>
+    <p class="small">Vos données restent privées : personne d'autre n'y a accès. Tout se modifie ensuite dans Réglages.</p>
+  </form>`;
+};
+
+V.mois = () => {
+  const m = month(); const t = m.totals;
+  const head = `<header class="band">
+    <div class="mnav"><button class="arrow" data-a="prev" aria-label="Mois précédent">‹</button><span>${esc(monthLabel(S.ym.y, S.ym.m))}</span><button class="arrow" data-a="next" aria-label="Mois suivant">›</button></div>
+    <div class="hours"><b>${H(t.paidMin)}</b><span>travaillées · ${t.workedDays} jour${t.workedDays > 1 ? 's' : ''}</span></div>
+    <div class="money"><div><span>Brut estimé</span><b>${euros(m.pay.grossCents)}</b></div><div><span>Net estimé</span><b>${euros(m.pay.netBeforeTaxCents)}</b></div></div>
+  </header>`;
+  const actions = `<button class="btn soft" data-a="coller">Coller mon planning (remplit le calendrier)</button>`;
+  // Calendrier du mois : semaines du lundi au dimanche, jours des mois voisins grisés
+  const first = `${S.ym.y}-${pad(S.ym.m)}-01`;
+  const last = `${S.ym.y}-${pad(S.ym.m)}-${pad(daysInMonth(S.ym.y, S.ym.m))}`;
+  const gridStart = mondayOf(first), gridEnd = addDays(mondayOf(last), 6);
+  const all = computeDays(D().shifts.filter((s) => s.date >= addDays(gridStart, -7) && s.date <= gridEnd), { params: versions() });
+  const byDate = {};
+  for (const d of all) (byDate[d.date] = byDate[d.date] || []).push(d);
+  const hol = holidaySet([S.ym.y - 1, S.ym.y, S.ym.y + 1], current().holidays.enabled, current().holidays.extraDates);
+  const now = today();
+  let cells = '';
+  for (let d = gridStart; d <= gridEnd; d = addDays(d, 1)) {
+    const list = byDate[d] || [];
+    const mins = list.reduce((x, y) => x + y.paidMin, 0);
+    const out = d < first || d > last;
+    const wd = weekdayOf(d);
+    const cls = ['cell', out && 'out', d === now && 'today', mins && 'work', (wd === 0 || hol.has(dayNumber(d))) && 'red'].filter(Boolean).join(' ');
+    const dots = [list.some((x) => x.nightMin) && '<i class="dot n" title="nuit"></i>', list.some((x) => x.sundayMin || x.holidayMin) && '<i class="dot s" title="dimanche ou férié"></i>', list.some((x) => x.overtimeMin) && '<i class="dot o" title="heures sup"></i>'].filter(Boolean).join('');
+    const label = `${dayLong(d)}${mins ? ', ' + H(mins) : ', aucune heure'}`;
+    cells += `<button class="${cls}" data-a="pickday" data-date="${d}" aria-label="${esc(label)}"><span class="num">${+d.slice(8, 10)}</span>${mins ? `<b>${H(mins).replace('h00', 'h')}</b>` : '<em>+</em>'}${dots ? `<span class="dots">${dots}</span>` : ''}</button>`;
+  }
+  const cal = `<section class="cal">
+    <div class="dow">${['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((x) => `<span>${x}</span>`).join('')}</div>
+    <div class="grid7">${cells}</div>
+    <div class="legend"><span><i class="dot n"></i>nuit</span><span><i class="dot s"></i>dimanche / férié</span><span><i class="dot o"></i>heures sup</span></div>
+  </section>
+  <p class="small center">Touchez un jour pour y mettre vos heures.</p>`;
+  const weeks = m.weeks.length ? `<section class="card"><h3>Heures par semaine</h3>${current().overtime.enabled ? '<p class="small">Heures sup au-delà de 35 h : +25 % de la 36e à la 43e heure, +50 % à partir de la 44e.</p>' : (current().premiums.saturdayPct ?? 100) > 100 ? `<p class="small">Comme sur votre bulletin, les heures du samedi sont payées à ${current().premiums.saturdayPct} %.</p>` : ''}${m.weeks.map((w) => {
+    const e = addDays(w.weekStart, 6); const [t1 = 0, t2 = 0] = w.overtimeByTranche;
+    const det = w.overtimeMin ? `<small class="warnt">dont ${t1 ? `${H(t1)} à +25 %` : ''}${t1 && t2 ? ' et ' : ''}${t2 ? `${H(t2)} à +50 %` : ''}</small>` : '';
+    return row(`Du ${+w.weekStart.slice(8, 10)} au ${+e.slice(8, 10)} ${FR_MONTHS[+e.slice(5, 7) - 1]}${det}`, H(w.paidMin));
+  }).join('')}</section>` : '';
+  const split = m.days.length ? `<section class="card"><h3>Répartition du mois</h3>
+    ${row('Heures normales', H(t.normalMin))}${row('Heures de nuit', H(t.nightMin))}${row('Heures du samedi', H(t.saturdayMin || 0))}${row('Heures du dimanche', H(t.sundayMin))}${row('Heures de jours fériés', H(t.holidayMin))}${row('Heures supplémentaires', H(t.overtimeMin))}
+    <p class="small">Chaque heure n'est majorée qu'une fois : une heure de nuit un dimanche compte en heure de nuit, comme sur le relevé de l'agence.</p></section>` : '';
+  // Résumé : heures du jour, de la semaine et du mois
+  const n = today(); const isCur = n.startsWith(`${S.ym.y}-${pad(S.ym.m)}`);
+  const allW = groupWeeks(all, versions());
+  const wk = allW.find((w) => w.weekStart === mondayOf(n));
+  const dayMin = (byDate[n] || []).reduce((x, y) => x + y.paidMin, 0);
+  const tiles = isCur
+    ? [['Aujourd\'hui', H(dayMin), ''], ['Semaine', H(wk?.paidMin ?? 0), wk?.overtimeMin ? `dont ${H(wk.overtimeMin)} sup.` : 'sur 35 h'], ['Mois', H(t.paidMin), `${t.workedDays} jour${t.workedDays > 1 ? 's' : ''}`]]
+    : [['Par jour', t.workedDays ? H(Math.round(t.paidMin / t.workedDays)) : '0h00', 'en moyenne'], ['Par semaine', m.weeks.length ? H(Math.round(t.paidMin / m.weeks.length)) : '0h00', 'en moyenne'], ['Mois', H(t.paidMin), `${t.workedDays} jour${t.workedDays > 1 ? 's' : ''}`]];
+  const summary = `<section class="tiles">${tiles.map(([k, v, s]) => `<div><span>${k}</span><b>${v}</b>${s ? `<small>${s}</small>` : ''}</div>`).join('')}</section>`;
+  const dl = `<button class="btn line" data-a="releve">⤓ Télécharger mon relevé d'heures</button>`;
+  return head + summary + cal + actions + dl + weeks + split;
+};
+const row = (k, v, cls = '') => `<div class="row ${cls}"><span>${k}</span><b>${v}</b></div>`;
+
+V.salaire = () => {
+  const m = month(); const p = m.pay; const prm = m.paramsUsed;
+  const explain = {
+    BASE: 'Toutes vos heures payées au taux normal.',
+    MAJ_NUIT: `Supplément pour les heures entre ${prm.night.start} et ${prm.night.end}.`,
+    MAJ_DIM: 'Supplément pour les heures faites le dimanche.',
+    MAJ_FERIE: 'Supplément pour les heures faites un jour férié.',
+    MAJ_SAM: 'Les heures du samedi sont payées à 150 % (« Hrs Sup 150% » sur le bulletin).',
+    HS1: 'Les 8 premières heures supplémentaires de la semaine (lundi → dimanche).',
+    HS2: 'Les heures supplémentaires au-delà de 43 h dans la semaine.',
+    IFM: 'Prime de fin de mission, calculée sur tout ce qui précède.',
+    ICCP: 'Indemnité de congés payés, calculée sur tout ce qui précède.',
+  };
+  const slip = D().slips[`${S.ym.y}-${S.ym.m}`];
+  const ecart = slip != null ? slip - p.netAfterTaxCents : null;
+  return `<div class="mnav plain"><button class="arrow" data-a="prev">‹</button><span>${esc(monthLabel(S.ym.y, S.ym.m))}</span><button class="arrow" data-a="next">›</button></div>
+  <section class="card total"><span>Salaire brut estimé</span><b>${euros(p.grossCents)}</b><span>Net estimé, avant impôt</span><b class="green">${euros(p.netBeforeTaxCents)}</b>
+    <p class="small">C'est une estimation. Le montant officiel est celui de votre bulletin de paie.</p></section>
+  ${D().interim ? (() => { const ifm = Math.round(p.grossCents * prm.interim.ifmPct / 100); const iccp = Math.round((p.grossCents + ifm) * prm.interim.iccpPct / 100);
+    return `<section class="card"><h3>À percevoir en fin de mission</h3><p class="small">Ces primes ne figurent pas sur le bulletin du mois : l'agence les verse à la fin de la mission. Montants acquis ce mois-ci (bruts, estimés) :</p>
+    <div class="ln"><div><b>Prime de fin de mission (IFM)</b><small>${fr(prm.interim.ifmPct)}&nbsp;% du brut du mois</small></div><b>${euros(ifm)}</b></div>
+    <div class="ln"><div><b>Congés payés (ICCP)</b><small>${fr(prm.interim.iccpPct)}&nbsp;% du brut + IFM</small></div><b>${euros(iccp)}</b></div>
+    <div class="ln sum"><b>Total brut à venir</b><b>${euros(ifm + iccp)}</b></div></section>`; })() : ''}
+  <section class="card"><h3>D'où vient ce montant</h3>
+    ${p.lines.map((l) => `<div class="ln"><div><b>${esc(l.label.replace(/^IFM.*/, 'Prime de fin de mission (IFM)').replace(/^ICCP.*/, 'Congés payés (ICCP)'))}</b><small>${esc(explain[l.code] || '')}${l.base ? ` · ${esc(l.base)}` : ''}</small></div><b>${euros(l.amountCents)}</b></div>`).join('') || '<p class="small">Aucune heure ce mois-ci.</p>'}
+    <div class="ln sum"><b>Total brut</b><b>${euros(p.grossCents)}</b></div>
+    <div class="ln"><div><b>Cotisations sociales</b><small>Retenues sur le brut, estimées à ${fr(prm.net.contributionsPct)}&nbsp;%.</small></div><b>− ${euros(p.contributionsCents)}</b></div>
+    <div class="ln sum"><b>Net estimé</b><b class="green">${euros(p.netBeforeTaxCents)}</b></div>
+    ${p.withholdingCents ? `<div class="ln"><div><b>Impôt à la source</b><small>${fr(prm.net.withholdingTaxPct)}&nbsp;%</small></div><b>− ${euros(p.withholdingCents)}</b></div><div class="ln sum"><b>Net après impôt</b><b>${euros(p.netAfterTaxCents)}</b></div>` : ''}
+  </section>
+  <form class="card" id="f-slip"><h3>Comparer avec ce que j'ai reçu</h3>
+    <p class="small">Quand vous recevez votre paie, entrez le montant versé : vous verrez tout de suite s'il y a un écart.</p>
+    <div class="unit"><input name="paid" inputmode="decimal" placeholder="Montant reçu" value="${slip != null ? fr((slip / 100).toFixed(2)) : ''}"><span>€</span></div>
+    <button class="btn soft">Comparer</button>
+    ${ecart != null ? `<p class="${Math.abs(ecart) <= Math.max(100, p.netAfterTaxCents * 0.01) ? 'ok' : 'warn'}">${Math.abs(ecart) <= Math.max(100, p.netAfterTaxCents * 0.01) ? '✓ Pas d\'écart notable avec l\'estimation.' : `Écart de ${euros(ecart)} avec l'estimation. Vérifiez vos heures et votre bulletin.`}</p>` : ''}
+  </form>
+  <section class="card"><h3>Garder une trace</h3><p class="small">Le relevé reprend chaque journée, les totaux et le détail du salaire, pour comparer avec le relevé de l'agence.</p>
+    <div class="two"><button class="btn soft" data-a="pdf">Relevé PDF</button><button class="btn soft" data-a="xlsx">Tableau Excel</button></div></section>`;
+};
+
+V.reglages = () => {
+  const p = current();
+  const t1 = p.overtime.tranches[0] || { upToHours: 43, ratePct: 125 }, t2 = p.overtime.tranches[1] || { ratePct: 150 };
+  const pct = (name, label, val, hint) => `<label>${label}${hint ? `<span class="hint">${hint}</span>` : ''}<div class="unit"><input name="${name}" inputmode="decimal" value="${fr(val)}"><span>%</span></div></label>`;
+  const ag = AGENCIES[D().agency] || AGENCIES.autre;
+  return `<section class="card"><h3>Mon agence</h3>
+    <label>Agence d'intérim<select id="agency-sel">${agencyOptions(D().agency || 'autre')}</select></label>
+    <p class="small">${ag.ready ? esc(ag.note) : 'Règles de cette agence pas encore enregistrées : réglages courants, à vérifier avec un bulletin.'}${D().custom ? ' Vous avez modifié les réglages vous-même.' : ''}</p>
+    <button class="btn soft" data-a="applyagency">Appliquer les réglages de cette agence</button></section>
+  <form id="f-set">
+  <section class="card"><h3>Moi</h3><label>Prénom<input name="name" value="${esc(D().name || '')}"></label>
+    <label>Taux horaire brut<div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label></section>
+  <section class="card"><h3>Majorations</h3><p class="small">Pourcentage du taux horaire. 200&nbsp;% = l'heure est payée double. Une heure n'est majorée qu'une fois (la nuit l'emporte sur le dimanche), comme sur le relevé de l'agence.</p>
+    ${pct('sunday', 'Dimanche', p.premiums.sundayPct)}${pct('holiday', 'Jour férié', p.premiums.holidayPct)}${pct('night', 'Nuit', p.premiums.nightPct)}<label>Si une heure a plusieurs majorations (ex. nuit + dimanche)<select name="stacking">
+      <option value="max" ${p.premiums.stacking === 'max' || p.premiums.stacking === 'priority' ? 'selected' : ''}>Une seule majoration (la nuit l'emporte)</option>
+      <option value="nightCumulative" ${p.premiums.stacking === 'nightCumulative' ? 'selected' : ''}>La nuit s'ajoute au dimanche / férié</option>
+      <option value="additive" ${p.premiums.stacking === 'additive' ? 'selected' : ''}>Toutes les majorations s'additionnent</option></select></label>
+    ${pct('saturday', 'Samedi', p.premiums.saturdayPct ?? 100, '150 % = payé une fois et demie (100 = pas de majoration).')}
+    <div class="two"><label>Nuit à partir de<input type="time" name="nstart" value="${p.night.start}"></label><label>jusqu'à<input type="time" name="nend" value="${p.night.end}"></label></div></section>
+  <section class="card"><h3>Comptage des heures</h3>
+    <label class="check"><input type="checkbox" name="paidb" ${p.breaksPaid ? 'checked' : ''}> Pauses payées<span class="hint">La pause n'est pas retirée des heures (constaté sur le bulletin d'octobre).</span></label>
+    <label class="check"><input type="checkbox" name="round" ${p.startRoundUpToHour ? 'checked' : ''}> Début compté à l'heure pleine<span class="hint">Un poste prévu à 7h45 est compté à partir de 8h00.</span></label></section>
+  <section class="card"><h3>Heures supplémentaires</h3>
+    <label class="check"><input type="checkbox" name="ot" ${p.overtime.enabled ? 'checked' : ''}> Compter les heures supplémentaires</label>
+    <label>À partir de<div class="unit"><input name="thr" inputmode="decimal" value="${fr(p.overtime.weeklyThresholdHours)}"><span>h/sem.</span></div></label>
+    ${pct('t1', `Payées jusqu'à ${t1.upToHours ?? 43} h`, t1.ratePct)}${pct('t2', `Au-delà de ${t1.upToHours ?? 43} h`, t2.ratePct)}</section>
+  <section class="card"><h3>Intérim</h3>
+    <label class="check"><input type="checkbox" name="interim" ${D().interim ? 'checked' : ''}> Afficher l'IFM et les congés payés à percevoir en fin de mission<span class="hint">Ils ne sont pas comptés dans le salaire du mois, comme sur le bulletin.</span></label>
+    ${pct('ifmPct', 'Taux IFM (fin de mission)', p.interim.ifmPct)}${pct('iccpPct', 'Taux congés payés (ICCP)', p.interim.iccpPct)}</section>
+  <section class="card"><h3>Du brut au net</h3>${pct('contrib', 'Cotisations sociales', p.net.contributionsPct, '17,9 % d\'après le bulletin d\'octobre 2026 (heures sup moins taxées). À ajuster avec un autre bulletin si besoin.')}
+    ${pct('pas', 'Impôt à la source', p.net.withholdingTaxPct, 'Taux indiqué sur votre bulletin (0 si vous ne savez pas).')}</section>
+  <p class="small">Les changements s'appliquent à partir du mois en cours : les mois précédents gardent leurs anciens calculs.</p>
+  <button class="btn big">Enregistrer</button></form>
+  <section class="card"><h3>Mon compte</h3>
+    <p><b>${esc(store.user?.email || '')}</b></p><p class="small" id="syncstate"></p>
+    <p class="small">Vos journées sont enregistrées sur ce téléphone et dans votre compte. Après une réinstallation ou sur un autre téléphone, connectez-vous avec le même e-mail : tout votre historique revient.</p>
+    <button class="btn soft" data-a="logout">Me déconnecter</button></section>
+  <section class="card"><h3>Copie de secours</h3>
+    <p class="small">En plus du compte, vous pouvez garder une copie dans un fichier.</p>
+    <div class="two"><button class="btn soft" data-a="backup">Sauvegarder</button><label class="btn soft filebtn">Restaurer<input type="file" id="restore" accept=".json,application/json" hidden></label></div>
+    ${D().lastBackup ? `<p class="small">Dernière sauvegarde : ${esc(new Date(D().lastBackup).toLocaleDateString('fr-FR'))}</p>` : ''}</section>
+  <section class="card"><h3>Partager l'application</h3><p class="small">Envoyez ce lien à un collègue : il installe l'application et démarre avec un calendrier vide.</p>
+    <p><b>${esc(APP_URL)}</b></p><button class="btn soft" data-a="share">Partager le lien</button></section>
+  <button class="btn line danger" data-a="wipe">Effacer toutes mes données</button>
+  <button class="btn line danger" data-a="delaccount">Supprimer mon compte</button>`;
+};
+
+V.coller = () => {
+  if (S.draft) return verifView();
+  const end = addDays(S.week, 6);
+  return `<section class="card"><h3>1. Collez votre planning</h3>
+    <p class="small">Copiez le texte reçu (SMS, WhatsApp, e-mail) et collez-le ici, tel quel.</p>
+    <textarea id="plan" rows="8" placeholder="Exemple :&#10;Lundi : 7h45 - 19h00&#10;Mardi : repos&#10;Mercredi : 19h00 - 7h00">${esc(S.planText || '')}</textarea>
+    <p class="small">Planning reçu en photo ? Ouvrez-la avec Google Lens, touchez « Texte », copiez, puis collez ici.</p></section>
+  <section class="card"><h3>2. De quelle semaine s'agit-il ?</h3>
+    <p class="small">Utile seulement si votre planning n'indique pas les dates.</p>
+    <div class="mnav plain"><button class="arrow" data-a="wprev">‹</button><span>du ${+S.week.slice(8, 10)} au ${+end.slice(8, 10)} ${FR_MONTHS[+end.slice(5, 7) - 1]}</span><button class="arrow" data-a="wnext">›</button></div></section>
+  <button class="btn big" data-a="analyse">Lire le planning</button><button class="btn line" data-a="home">Annuler</button>`;
+};
+
+function problems(i) {
+  if (i.rest) return [];
+  const p = [];
+  if (!isValidISODate(i.date || '')) p.push('Indiquez la date');
+  if (!isValidHHMM(i.start)) p.push('Indiquez l\'heure de début');
+  if (!isValidHHMM(i.end)) p.push('Indiquez l\'heure de fin');
+  if (!current().breaksPaid && pauseMin(i.breaks) && !whenOf(i.breaks)) p.push('Indiquez si la pause est prise avant ou après 22h');
+  return p;
+}
+function verifView() {
+  const items = S.draft.filter((i) => !i.removed);
+  const work = items.filter((i) => !i.rest);
+  const todo = work.filter((i) => problems(i).length || (i.issues.length && !i.ok));
+  const prev = computeDays(work.filter((i) => !problems(i).length).map((i) => ({ id: i.key, userId: 'me', date: i.date, start: i.start, end: i.end, breaks: i.breaks })), { params: versions() });
+  const total = prev.reduce((a, d) => a + d.paidMin, 0);
+  return `<section class="card"><h3>Vérifiez les journées reconnues</h3>
+    <p class="small">${todo.length ? `<b class="warnt">${todo.length} journée${todo.length > 1 ? 's' : ''} à compléter</b> : les cases en orange.` : `Tout est reconnu : ${work.length} journée${work.length > 1 ? 's' : ''}, ${H(total)} au total.`} Les jours de repos ne sont pas enregistrés.</p></section>
+  ${items.map((i) => {
+    const pb = problems(i); const p = prev.find((d) => d.shiftId === i.key);
+    const exists = !i.rest && i.date && D().shifts.some((s) => s.date === i.date);
+    if (i.rest) return `<div class="vrow rest" data-k="${i.key}"><span>${i.date ? dayLong(i.date) : esc(i.raw)}</span><span>repos</span><button class="x" data-a="rm" aria-label="Retirer">✕</button></div>`;
+    const attn = pb.length || (i.issues.length && !i.ok);
+    return `<section class="card v ${attn ? 'attn' : ''}" data-k="${i.key}">
+      <div class="vtop"><b>${i.date && isValidISODate(i.date) ? dayLong(i.date) : 'Date ?'}</b>${p ? `<span>${H(p.paidMin)}${p.endsNextDay ? ' · finit le lendemain' : ''}</span>` : ''}<button class="x" data-a="rm" aria-label="Retirer cette journée">✕</button></div>
+      <label>Date<input type="date" data-f="date" value="${esc(i.date || '')}"></label><div class="two"><label>Début<input type="time" data-f="start" value="${esc(i.start || '')}"></label><label>Fin<input type="time" data-f="end" value="${esc(i.end || '')}"></label></div>
+      <label>${current().breaksPaid ? 'Pause <span class="opt">(payée, non déduite)</span>' : 'Pause non payée'}<div class="unit"><input data-f="pause" inputmode="decimal" value="${hoursText(pauseMin(i.breaks))}" placeholder="0"><span>heure(s)</span></div></label>
+      ${pauseMin(i.breaks) && !current().breaksPaid ? whenField(`data-f="when" name="w-${i.key}"`, whenOf(i.breaks)) : ''}
+      ${[...pb, ...i.issues.filter(() => !pb.length).map((x) => x.message)].map((x) => `<p class="warnt">• ${esc(x)}</p>`).join('')}
+      ${i.issues.length && !pb.length ? `<label class="check"><input type="checkbox" data-f="ok" ${i.ok ? 'checked' : ''}> C'est correct</label>` : ''}
+      ${exists ? '<p class="small">Remplacera la journée déjà enregistrée à cette date.</p>' : ''}
+    </section>`;
+  }).join('')}
+  <button class="btn big" data-a="savedraft" ${todo.length || !work.length ? 'disabled' : ''}>Enregistrer ${work.length} journée${work.length > 1 ? 's' : ''}</button>
+  <button class="btn line" data-a="redo">Revenir au texte</button>`;
+}
+
+function weekLine(e, d) {
+  const mon = mondayOf(e.date);
+  const others = D().shifts.filter((s) => s.id !== e.id && s.date >= mon && s.date <= addDays(mon, 6));
+  const days = computeDays([...others, { id: '__p', userId: 'me', date: e.date, start: e.start, end: e.end, breaks: pauseBreaks(e.pause, e.when) }], { params: versions() });
+  const w = days.reduce((x, y) => x + y.paidMin, 0); const me = days.find((x) => x.shiftId === '__p');
+  return row('Total de la semaine', H(w)) + (me?.overtimeMin ? `<p class="small warnt">Ce jour compte ${H(me.overtimeMin)} d'heures supplémentaires.</p>` : '');
+}
+V.jour = () => {
+  const e = S.edit;
+  let prev = '';
+  if (isValidISODate(e.date) && isValidHHMM(e.start) && isValidHHMM(e.end)) {
+    const d = computeDays([{ id: 'p', userId: 'me', date: e.date, start: e.start, end: e.end, breaks: pauseBreaks(e.pause, e.when) }], { params: versions() })[0];
+    prev = `<section class="card"><h3>Résultat</h3>${row('Heures payées', H(d.paidMin), 'big')}${d.nightMin ? row('dont nuit', H(d.nightMin)) : ''}${d.sundayMin ? row('dont dimanche', H(d.sundayMin)) : ''}${d.holidayMin ? row('dont jour férié', H(d.holidayMin)) : ''}${d.endsNextDay ? '<p class="small">Le poste se termine le lendemain.</p>' : ''}${current().startRoundUpToHour && parseHHMM(e.start) % 60 ? `<p class="small">Compté à partir de ${pad(Math.min(23, Math.floor(parseHHMM(e.start) / 60) + 1))}h00 (heure pleine).</p>` : ''}${weekLine(e, d)}</section>`;
+  }
+  return `<form class="card" id="f-day"><h3>${isValidISODate(e.date) ? dayLong(e.date) : 'Nouvelle journée'}</h3><p class="small">${e.id ? 'Modifiez les horaires de ce jour.' : 'Indiquez à quelle heure vous avez commencé et fini.'}</p>
+    <label>Date<input type="date" name="date" value="${esc(e.date)}"></label>
+    <div class="two"><label>Début<input type="time" name="start" value="${esc(e.start)}"></label><label>Fin<input type="time" name="end" value="${esc(e.end)}"></label></div>
+    <p class="small">Si la fin est plus tôt que le début (ex. 19:00 → 07:00), le poste finit le lendemain.</p>
+    <label>${current().breaksPaid ? 'Pause <span class="opt">(payée, non déduite)</span>' : 'Pause non payée'}<span class="hint">En heures : 1, 1h30, 0,5…</span><div class="unit"><input name="pause" inputmode="decimal" value="${hoursText(e.pause)}" placeholder="0"><span>heure(s)</span></div></label>
+    ${e.pause && !current().breaksPaid ? whenField('name="when"', e.when) + PAUSE_HELP : ''}
+    <label><span>Note <span class="opt">(facultatif)</span></span><input name="note" value="${esc(e.note || '')}" placeholder="navire, quai…"></label></form>
+  ${prev}<button class="btn big" data-a="saveday">Enregistrer</button>${e.others ? `<p class="small center">Il y a ${e.others + 1} postes ce jour-là : celui-ci est le premier.</p>` : ''}${e.id ? '<button class="btn soft" data-a="addsame">Ajouter un 2e poste ce jour</button><button class="btn line danger" data-a="rest">Pas travaillé ce jour (repos)</button>' : ''}<button class="btn line" data-a="home">Annuler</button>`;
+};
+
+/* ====================== Affichage ====================== */
+const TABS = [['mois', 'Mes heures', '<path d="M4 6h16M4 12h16M4 18h10"/>'], ['salaire', 'Mon salaire', '<path d="M12 3v18M16.5 7.5c-1-1.3-2.6-2-4.5-2-2.5 0-4.5 1.3-4.5 3.2 0 4.3 9 2.3 9 6.6 0 1.9-2 3.2-4.5 3.2-2 0-3.6-.8-4.5-2.1"/>'], ['reglages', 'Réglages', '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>']];
+const TITLES = { coller: 'Coller mon planning', jour: 'Mes heures du jour', releve: 'Télécharger mon relevé' };
+function render() {
+  if (sb && !store.user && S.view !== 'newpass') S.view = 'compte';
+  else if (S.view === 'compte' || (!D() && S.view !== 'newpass')) S.view = D() ? 'mois' : 'accueil';
+  $('#main').innerHTML = V[S.view]();
+  const inTab = TABS.some(([k]) => k === S.view);
+  $('#tabs').innerHTML = D() && inTab ? TABS.map(([k, l, ic]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${l}</button>`).join('') : '';
+  $('#top').innerHTML = TITLES[S.view] ? `<button class="back" data-a="home" aria-label="Retour">‹</button>${TITLES[S.view]}` : '';
+  $('#top').hidden = !TITLES[S.view];
+  document.body.dataset.view = S.view;
+  syncBadge();
+}
+function go(v) { S.view = v; window.scrollTo(0, 0); render(); }
+function readDay() { const f = $('#f-day'); if (!f) return; Object.assign(S.edit, { date: f.date.value, start: f.start.value, end: f.end.value, pause: parseHours(f.pause.value) ?? S.edit.pause, note: f.note.value, when: f.querySelector('[name=when]:checked')?.value || S.edit.when || null }); if (parseHours(f.pause.value) === null) toast('Pause : écrivez par exemple 1 ou 1h30.', true); }
+
+function exportData() {
+  const m = month(); const name = D().name || 'Mes heures';
+  const notes = Object.fromEntries(D().shifts.map((s) => [s.id, s.note]));
+  return { m, name, notes };
+}
+
+/* ====================== Actions ====================== */
+document.addEventListener('click', (ev) => {
+  const g = ev.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
+  const b = ev.target.closest('[data-a]'); if (!b || b.disabled) return;
+  const ds = b.dataset; const card = b.closest('[data-k]');
+  const A = {
+    prev: () => { const i = S.ym.y * 12 + S.ym.m - 2; S.ym = { y: Math.floor(i / 12), m: (i % 12) + 1 }; render(); },
+    next: () => { const i = S.ym.y * 12 + S.ym.m; S.ym = { y: Math.floor(i / 12), m: (i % 12) + 1 }; render(); },
+    home: () => { S.draft = null; go('mois'); },
+    coller: () => { S.draft = null; go('coller'); },
+    wprev: () => { S.planText = $('#plan').value; S.week = addDays(S.week, -7); render(); },
+    wnext: () => { S.planText = $('#plan').value; S.week = addDays(S.week, 7); render(); },
+    analyse: () => {
+      const txt = $('#plan').value; S.planText = txt;
+      if (!txt.trim()) { toast('Collez d\'abord le texte de votre planning.', true); return; }
+      const days = parsePlanning(txt, { referenceDate: today(), weekStart: S.week, source: 'paste' });
+      if (!days.length) { toast('Aucune journée reconnue. Chaque ligne doit contenir un jour et des horaires, ex. « Lundi 7h45 - 19h00 ».', true); return; }
+      S.draft = days.map((d) => ({ ...d, breaks: pauseBreaks(pauseMin(d.breaks), null), ok: false, removed: false }));
+      window.scrollTo(0, 0); render();
+    },
+    redo: () => { S.draft = null; render(); },
+    rm: () => { S.draft.find((i) => i.key === card.dataset.k).removed = true; render(); },
+    savedraft: () => {
+      const work = S.draft.filter((i) => !i.removed && !i.rest);
+      const dates = new Set(work.map((i) => i.date));
+      const replaced = D().shifts.filter((s) => dates.has(s.date)).length;
+      D().shifts = D().shifts.filter((s) => !dates.has(s.date)).concat(work.map((i) => ({ id: uuid(), userId: 'me', date: i.date, start: i.start, end: i.end, breaks: i.breaks, source: 'paste' })));
+      save();
+      const first = work.map((i) => i.date).sort()[0];
+      S.ym = { y: +first.slice(0, 4), m: +first.slice(5, 7) }; S.draft = null; S.planText = '';
+      toast(`${work.length} journée${work.length > 1 ? 's' : ''} enregistrée${work.length > 1 ? 's' : ''}${replaced ? ` (${replaced} remplacée${replaced > 1 ? 's' : ''})` : ''}.`);
+      go('mois');
+    },
+    pickday: () => {
+      const list = D().shifts.filter((s) => s.date === ds.date);
+      if (list.length) { const s = list[0]; S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '', others: list.length - 1 }; }
+      else S.edit = { id: null, date: ds.date, start: '', end: '', pause: 0, note: '' };
+      go('jour');
+    },
+    addsame: () => { S.edit = { id: null, date: S.edit.date, start: '', end: '', pause: 0, note: '' }; render(); },
+    rest: async () => { if (!S.edit.id) { go('mois'); return; } if (!(await ask('Marquer ce jour en repos ?', 'Les horaires de ce jour seront supprimés.', 'Repos', true))) return; D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); toast('Jour passé en repos.'); go('mois'); },
+    applyagency: async () => {
+      const k = $('#agency-sel').value; const ag = AGENCIES[k];
+      if (!(await ask(`Appliquer les réglages ${ag.name} ?`, 'Majorations, heures sup, pauses et retenues seront remplacées. Votre taux horaire est conservé.', 'Appliquer'))) return;
+      D().agency = k; applyAgency(D()); save(); toast(`Réglages ${ag.name} appliqués.`); render();
+    },
+    backup: async () => {
+      D().lastBackup = Date.now(); save();
+      await download(`mes-heures-sauvegarde-${today()}.json`, new Blob([JSON.stringify(D(), null, 1)], { type: 'application/json' }));
+      render();
+    },
+    share: async () => {
+      const text = 'Mes heures : relevé d\'heures et salaire estimé. Installe l\'application ici : ' + APP_URL;
+      try { if (navigator.share) { await navigator.share({ title: 'Mes heures', text, url: APP_URL }); return; } } catch (e) { if (e?.name === 'AbortError') return; }
+      try { await navigator.clipboard.writeText(APP_URL); toast('Lien copié : collez-le dans un message.'); } catch (e) { toast(APP_URL); }
+    },
+    newday: () => { S.edit = { id: null, date: today(), start: '', end: '', pause: 0, note: '' }; go('jour'); },
+    editday: () => { const s = D().shifts.find((x) => x.id === ds.id); S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '' }; go('jour'); },
+    saveday: () => {
+      readDay(); const e = S.edit;
+      if (!isValidISODate(e.date) || !isValidHHMM(e.start) || !isValidHHMM(e.end)) { toast('Indiquez la date, le début et la fin.', true); return; }
+      if (e.pause && !e.when && !current().breaksPaid) { toast('Indiquez si la pause est prise avant ou après 22h.', true); return; }
+      const shift = { id: e.id || uuid(), userId: 'me', date: e.date, start: e.start, end: e.end, breaks: pauseBreaks(e.pause, e.when), note: e.note.trim() || null, source: 'manual' };
+      D().shifts = D().shifts.filter((s) => s.id !== shift.id).concat(shift); save();
+      S.ym = { y: +e.date.slice(0, 4), m: +e.date.slice(5, 7) };
+      toast('Journée enregistrée.'); go('mois');
+    },
+    delday: async () => { if (!(await ask('Supprimer cette journée ?', dayLong(S.edit.date), 'Supprimer', true))) return; D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); toast('Journée supprimée.'); go('mois'); },
+    releve: () => { S.rk = S.rk || 'mois'; S.rd = `${S.ym.y}-${pad(S.ym.m)}-01`; go('releve'); },
+    rkind: () => { S.rk = ds.v; if (ds.v !== 'mois' && S.rd.endsWith('-01') && S.ym.y === new Date().getFullYear() && S.ym.m === new Date().getMonth() + 1) S.rd = today(); render(); },
+    rpdf: () => releveDownload('pdf'),
+    rxlsx: () => releveDownload('xlsx'),
+    pdf: () => exportPdf(),
+    xlsx: () => exportXls(),
+    wipe: async () => { if (!(await ask('Effacer toutes vos données ?', 'Vos journées, réglages et montants seront supprimés définitivement.', 'Tout effacer', true))) return; try { if (sb && store.user) { const { error } = await sb.from('user_data').delete().eq('user_id', store.user.id); if (error) throw error; } } catch (e) { toast('Impossible d\'effacer en ligne (connexion ?). Réessayez.', true); return; }
+      store.data = null; store.writeLocal(); go('accueil'); },
+    logout: async () => {
+      await store.flush();
+      if (store.data?.dirty && !(await ask('Se déconnecter ?', 'Certaines modifications ne sont pas encore envoyées dans votre compte (pas de réseau). Elles seront perdues.', 'Me déconnecter', true))) return;
+      try { await sb.auth.signOut(); } catch (e) {}
+      store.forget(); S.view = 'compte'; render();
+    },
+    delaccount: async () => {
+      if (!(await ask('Supprimer votre compte ?', 'Votre compte et tout votre historique seront effacés définitivement, sur ce téléphone et en ligne.', 'Supprimer', true))) return;
+      try { const { error } = await sb.rpc('delete_my_account'); if (error) throw error; } catch (e) { toast(authError(e), true); return; }
+      try { await sb.auth.signOut(); } catch (e) {}
+      store.forget(); toast('Compte supprimé.'); S.view = 'compte'; render();
+    },
+    authmode: () => { S.authMode = ds.v; render(); },
+    forgot: async () => {
+      const email = $('#f-auth').email.value.trim();
+      if (!email) { toast('Indiquez d\'abord votre e-mail.', true); return; }
+      try { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL }); if (error) throw error; toast('E-mail envoyé : ouvrez le lien pour choisir un nouveau mot de passe.'); }
+      catch (e) { toast(authError(e), true); }
+    },
+  };
+  if (A[ds.a]) { ev.preventDefault(); A[ds.a](); }
+});
+
+document.addEventListener('submit', async (ev) => {
+  ev.preventDefault(); const f = ev.target;
+  if (f.id === 'f-auth') {
+    const email = f.email.value.trim(), pw = f.pw.value; S.authEmail = email;
+    if (pw.length < 8) { toast('Mot de passe : 8 caractères minimum.', true); return; }
+    S.busy = true; render();
+    try {
+      if (S.authMode === 'signup') {
+        const { data, error } = await sb.auth.signUp({ email, password: pw, options: { emailRedirectTo: APP_URL } });
+        if (error) throw error;
+        if (!data.session) { S.busy = false; S.authMode = 'login'; render(); toast('Compte créé : confirmez votre e-mail avec le lien reçu, puis connectez-vous.'); return; }
+        store.user = data.session.user;
+      } else {
+        const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
+        if (error) throw error;
+        store.user = data.user;
+      }
+      await store.pull(); migrate();
+      S.busy = false; S.view = store.data ? 'mois' : 'accueil'; render();
+      if (store.data) toast('Connecté : votre historique est à jour.');
+    } catch (e) { S.busy = false; render(); toast(authError(e), true); }
+    return;
+  }
+  if (f.id === 'f-newpass') {
+    try { const { error } = await sb.auth.updateUser({ password: f.pw.value }); if (error) throw error; toast('Mot de passe modifié.'); S.view = store.data ? 'mois' : 'accueil'; render(); }
+    catch (e) { toast(authError(e), true); }
+    return;
+  }
+  if (f.id === 'f-start') {
+    const cents = Math.round(num(f.rate.value) * 100);
+    if (!(cents > 0)) { toast('Indiquez votre taux horaire, ex. 12,31.', true); return; }
+    const p = defaultPayParams('2000-01-01', cents);
+    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: true, agency: f.agency.value, rulesV: 8 };
+    applyAgency(store.data);
+    if (!AGENCIES[f.agency.value].ready) toast('Réglages courants appliqués : vérifiez-les dans Réglages avec un bulletin.', false);
+    save(); go('mois');
+  }
+  if (f.id === 'f-slip') {
+    const v = f.paid.value.trim(); const k = `${S.ym.y}-${S.ym.m}`;
+    if (v) D().slips[k] = Math.round(num(v) * 100); else delete D().slips[k];
+    save(); render();
+  }
+  if (f.id === 'f-set') {
+    const p = JSON.parse(JSON.stringify(current()));
+    const cents = Math.round(num(f.rate.value) * 100);
+    if (!(cents > 0)) { toast('Taux horaire invalide.', true); return; }
+    if (!isValidHHMM(f.nstart.value) || !isValidHHMM(f.nend.value)) { toast('Indiquez les heures de nuit.', true); return; }
+    p.hourlyRateCents = cents;
+    p.premiums = { ...p.premiums, sundayPct: num(f.sunday.value) || 100, holidayPct: num(f.holiday.value) || 100, nightPct: num(f.night.value) || 100, saturdayPct: num(f.saturday.value) || 100, stacking: f.stacking.value, priority: ['night', 'holiday', 'sunday', 'saturday'] };
+    p.night = { start: f.nstart.value, end: f.nend.value };
+    const up = p.overtime.tranches[0]?.upToHours ?? 43;
+    p.overtime = { ...p.overtime, enabled: f.ot.checked, weeklyThresholdHours: num(f.thr.value) || 35, tranches: [{ upToHours: up, ratePct: num(f.t1.value) || 100 }, { upToHours: null, ratePct: num(f.t2.value) || 100 }] };
+    p.interim = { ...p.interim, ifmEnabled: false, ifmPct: num(f.ifmPct.value) || 0, iccpEnabled: false, iccpPct: num(f.iccpPct.value) || 0 };
+    D().interim = f.interim.checked;
+    p.net = { contributionsPct: num(f.contrib.value) || 0, withholdingTaxPct: num(f.pas.value) || 0 };
+    p.breaksPaid = f.paidb.checked; p.startRoundUpToHour = f.round.checked;
+    const n = new Date(); const from = `${n.getFullYear()}-${pad(n.getMonth() + 1)}-01`;
+    p.validFrom = from;
+    const vs = versions().filter((v) => v.validFrom !== from);
+    vs.push(p); D().params = vs;
+    D().name = f.elements.name.value.trim();
+    D().custom = true;
+    save(); toast('Réglages enregistrés.'); render();
+  }
+});
+
+document.addEventListener('change', (ev) => {
+  const el = ev.target; const card = el.closest('[data-k]');
+  if (card && S.draft) {
+    const it = S.draft.find((i) => i.key === card.dataset.k); const f = el.dataset.f;
+    if (f === 'pause') { const n = parseHours(el.value); if (n === null) { toast('Pause : écrivez par exemple 1 ou 1h30.', true); render(); return; } it.breaks = pauseBreaks(n, whenOf(it.breaks)); it.issues = it.issues.filter((x) => x.field !== 'break'); }
+    else if (f === 'when') { it.breaks = pauseBreaks(pauseMin(it.breaks), el.value); }
+    else if (f === 'ok') it.ok = el.checked;
+    else { it[f] = el.value || null; const clear = { date: ['date'], start: ['start', 'general'], end: ['end', 'general'] }[f] || []; it.issues = it.issues.filter((x) => !clear.includes(x.field)); }
+    render(); return;
+  }
+  if (el.id === 'restore' && el.files && el.files[0]) {
+    el.files[0].text().then(async (txt) => {
+      let d; try { d = JSON.parse(txt); } catch (e) { toast('Fichier illisible.', true); return; }
+      if (!d || !Array.isArray(d.shifts) || !Array.isArray(d.params)) { toast('Ce fichier n\'est pas une sauvegarde « Mes heures ».', true); return; }
+      if (!(await ask('Restaurer cette sauvegarde ?', `${d.shifts.length} journée(s). Les données actuelles de ce téléphone seront remplacées.`, 'Restaurer', true))) return;
+      store.data = d; migrate(); save(); toast('Sauvegarde restaurée.'); go('mois');
+    });
+    return;
+  }
+  if (el.id === 'rdate' && el.value) { S.rd = el.value.length === 7 ? el.value + '-01' : el.value; render(); return; }
+  if (el.form?.id === 'f-day') { readDay(); render(); }
+});
+
+
+/* ====================== Relevé d'heures à télécharger (sans taux ni salaire) ====================== */
+function releveRange(kind, date) {
+  if (kind === 'jour') return { from: date, to: date, title: `Relevé d'heures du ${dayLong(date).toLowerCase()} ${date.slice(0, 4)}`, file: `releve-heures-${date}` };
+  if (kind === 'semaine') { const m = mondayOf(date), e = addDays(m, 6); return { from: m, to: e, title: `Relevé d'heures — semaine du ${formatDateFR(m)} au ${formatDateFR(e)}`, file: `releve-heures-semaine-${m}` }; }
+  const y = +date.slice(0, 4), mo = +date.slice(5, 7);
+  return { from: `${y}-${pad(mo)}-01`, to: `${y}-${pad(mo)}-${pad(daysInMonth(y, mo))}`, title: `Relevé d'heures — ${monthLabel(y, mo)}`, file: `releve-heures-${y}-${pad(mo)}` };
+}
+function releveData(kind, date) {
+  const r = releveRange(kind, date);
+  const prm = current();
+  const days = computeDays(D().shifts.filter((s) => s.date >= r.from && s.date <= r.to), { params: versions() });
+  const years = [...new Set([+r.from.slice(0, 4), +r.to.slice(0, 4)])];
+  const hol = holidaySet(years, prm.holidays.enabled, prm.holidays.extraDates);
+  const notes = Object.fromEntries(D().shifts.map((s) => [s.id, s]));
+  const rows = []; const tot = { paid: 0, night: 0, sun: 0, hol: 0, days: 0 };
+  let week = null; let wk = { paid: 0, night: 0, sun: 0, hol: 0 };
+  const flush = () => { if (kind === 'mois' && week) rows.push({ week: true, label: `Total semaine du ${formatDateFR(week).slice(0, 5)}`, ...wk }); wk = { paid: 0, night: 0, sun: 0, hol: 0 }; };
+  for (let d = r.from; d <= r.to; d = addDays(d, 1)) {
+    if (kind === 'mois' && mondayOf(d) !== week) { if (week) flush(); week = mondayOf(d); }
+    const list = days.filter((x) => x.date === d);
+    const hname = hol.get(dayNumber(d));
+    if (!list.length) { rows.push({ date: d, rest: true, obs: [weekdayOf(d) === 0 && 'dimanche', hname].filter(Boolean).join(' · ') }); continue; }
+    for (const x of list) {
+      const s = notes[x.shiftId];
+      const obs = [weekdayOf(d) === 0 && 'dimanche', hname && `férié : ${hname}`, x.endsNextDay && 'fin le lendemain', s?.note].filter(Boolean).join(' · ');
+      rows.push({ date: d, start: s.start, end: s.end, pause: x.unpaidBreakMin, paid: x.paidMin, night: x.nightMin, sun: x.sundayMin, hol: x.holidayMin, obs });
+      for (const o of [tot, wk]) { o.paid += x.paidMin; o.night += x.nightMin; o.sun += x.sundayMin; o.hol += x.holidayMin; }
+      tot.days++;
+    }
+  }
+  flush();
+  const rules = [`Heures de nuit : ${prm.night.start.replace(':', 'h')} à ${prm.night.end.replace(':', 'h')}.`, prm.startRoundUpToHour ? 'Début compté à partir de l\'heure pleine (ex. 7h45 → 8h00).' : '', prm.breaksPaid ? 'Pauses payées (non déduites).' : 'Pauses déduites.'].filter(Boolean).join(' ');
+  return { ...r, rows, tot, rules };
+}
+const HD = (m) => (m ? H(m) : '');
+V.releve = () => {
+  const k = S.rk || 'mois'; const date = S.rd || `${S.ym.y}-${pad(S.ym.m)}-01`;
+  const data = releveData(k, date);
+  const preview = data.rows.filter((r) => !r.rest && !r.week).slice(0, 40).map((r) => `<div class="ln"><div><b>${dayShort(r.date)}/${r.date.slice(5, 7)} · ${r.start} → ${r.end}</b><small>${[r.night && `nuit ${H(r.night)}`, r.sun && `dimanche ${H(r.sun)}`, r.hol && `férié ${H(r.hol)}`, r.pause && `pause ${H(r.pause)}`].filter(Boolean).join(' · ')}</small></div><b>${H(r.paid)}</b></div>`).join('');
+  return `<section class="card"><h3>Quelle période ?</h3>
+    <div class="seg3">${[['jour', 'Un jour'], ['semaine', 'Une semaine'], ['mois', 'Un mois']].map(([v, l]) => `<button class="${k === v ? 'on' : ''}" data-a="rkind" data-v="${v}">${l}</button>`).join('')}</div>
+    ${k === 'mois' ? `<label>Mois<input type="month" id="rdate" value="${date.slice(0, 7)}"></label>` : `<label>${k === 'jour' ? 'Jour' : 'Un jour de la semaine'}<input type="date" id="rdate" value="${date}"></label>`}
+    <p class="small">${esc(data.title)}</p></section>
+  <section class="card"><h3>Contenu</h3>
+    <p class="small">Chaque journée avec ses heures de début et de fin, la pause, le total, et le détail des heures de nuit, de dimanche et de jours fériés. Aucun taux horaire ni montant n'y figure.</p>
+    ${row('Journées travaillées', String(data.tot.days))}${row('Heures', H(data.tot.paid))}${row('dont nuit', H(data.tot.night))}${row('dont dimanche', H(data.tot.sun))}${row('dont jours fériés', H(data.tot.hol))}
+    ${preview ? `<details><summary class="small">Voir le détail</summary>${preview}</details>` : '<p class="small">Aucune journée sur cette période.</p>'}</section>
+  <div class="two"><button class="btn" data-a="rpdf">Télécharger en PDF</button><button class="btn soft" data-a="rxlsx">Télécharger en Excel</button></div>
+  <button class="btn line" data-a="home">Retour</button>`;
+};
+async function releveDownload(fmt) {
+  const k = S.rk || 'mois'; const date = S.rd || `${S.ym.y}-${pad(S.ym.m)}-01`;
+  const data = releveData(k, date);
+  const who = [D().name, (AGENCIES[D().agency] || {}).name].filter(Boolean).join(' · ');
+  const head = ['Date', 'Jour', 'Début', 'Fin', 'Pause', 'Heures', 'dont nuit', 'dont dimanche', 'dont férié', 'Observations'];
+  const body = data.rows.map((r) => r.week ? [r.label, '', '', '', '', H(r.paid), HD(r.night), HD(r.sun), HD(r.hol), '']
+    : r.rest ? [formatDateFR(r.date), FR_WEEKDAYS_SHORT[weekdayOf(r.date)], '', '', '', '', '', '', '', r.obs ? `repos · ${r.obs}` : 'repos']
+      : [formatDateFR(r.date), FR_WEEKDAYS_SHORT[weekdayOf(r.date)], r.start.replace(':', 'h'), r.end.replace(':', 'h'), HD(r.pause), H(r.paid), HD(r.night), HD(r.sun), HD(r.hol), r.obs]);
+  const total = ['TOTAL', `${data.tot.days} j`, '', '', '', H(data.tot.paid), HD(data.tot.night), HD(data.tot.sun), HD(data.tot.hol), ''];
+  if (fmt === 'xlsx') {
+    if (!window.XLSX) { toast('Export indisponible pour le moment (connexion ?).', true); return; }
+    const ws = XLSX.utils.aoa_to_sheet([[data.title], [who], [], head, ...body, total, [], [data.rules], ['Relevé établi par le salarié.']]);
+    ws['!cols'] = [18, 6, 7, 7, 7, 8, 9, 12, 9, 40].map((w) => ({ wch: w }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Relevé');
+    await download(data.file + '.xlsx', new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    return;
+  }
+  if (!window.jspdf) { toast('Export indisponible pour le moment (connexion ?).', true); return; }
+  const doc = new jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  doc.setFontSize(14); doc.text(data.title, 12, 14);
+  doc.setFontSize(9); if (who) doc.text(who, 12, 20);
+  doc.autoTable({ startY: 24, head: [head], body: [...body, total], styles: { fontSize: 8, cellPadding: 1.3 }, headStyles: { fillColor: [20, 54, 92] }, columnStyles: { 9: { cellWidth: 70 } },
+    didParseCell: (c) => {
+      if (c.section !== 'body') return;
+      const r = data.rows[c.row.index];
+      if (!r) { c.cell.styles.fillColor = [20, 54, 92]; c.cell.styles.textColor = 255; c.cell.styles.fontStyle = 'bold'; return; }
+      if (r.week) { c.cell.styles.fillColor = [226, 234, 242]; c.cell.styles.fontStyle = 'bold'; }
+      else if (r.rest) c.cell.styles.textColor = 150;
+      else if (r.sun || r.hol) c.cell.styles.fillColor = [255, 241, 226];
+    } });
+  doc.setFontSize(8); doc.text(doc.splitTextToSize(data.rules + ' Relevé établi par le salarié.', 270), 12, doc.lastAutoTable.finalY + 6);
+  await download(data.file + '.pdf', doc.output('blob'));
+}
+
+/* ====================== Exports ====================== */
+async function exportPdf() {
+  if (!window.jspdf) { toast('Export indisponible pour le moment (connexion ?).', true); return; }
+  const { m, name, notes } = exportData();
+  const doc = new jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  doc.setFontSize(14); doc.text(`Relevé d'heures — ${monthLabel(m.year, m.month)}${D().name ? ' — ' + D().name : ''}`, 12, 14);
+  const rows = buildReleveRows(m, notes);
+  doc.autoTable({ startY: 20, head: [['Date', 'Jour', 'Début', 'Fin', 'Pause', 'Total jour', 'H. normales', 'H. majorées', 'Observations']], body: rows.map((r) => [r.date, r.jour, r.debut, r.fin, r.pause, r.total, r.normales, r.majorees, r.observations]),
+    styles: { fontSize: 7.5, cellPadding: 1.2 }, headStyles: { fillColor: [20, 54, 92] }, columnStyles: { 8: { cellWidth: 80 } },
+    didParseCell: (c) => { const r = rows[c.row.index]; if (c.section !== 'body' || !r) return; if (r.kind === 'week') { c.cell.styles.fillColor = [232, 238, 245]; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'month') { c.cell.styles.fillColor = [20, 54, 92]; c.cell.styles.textColor = 255; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'rest') c.cell.styles.textColor = 150; } });
+  const p = m.pay; const eur = (c) => euros(c).replace(/ /g, ' ');
+  doc.autoTable({ head: [['Salaire estimé', 'Base', 'Montant']], body: [...p.lines.map((l) => [l.label, l.base || '', eur(l.amountCents)]), ['Total brut estimé', '', eur(p.grossCents)], ['Cotisations estimées', '', '- ' + eur(p.contributionsCents)], ['Net estimé avant impôt', '', eur(p.netBeforeTaxCents)]], styles: { fontSize: 8 }, headStyles: { fillColor: [20, 54, 92] }, tableWidth: 150 });
+  doc.setFontSize(7); doc.text('Estimation personnelle — seul le bulletin de paie fait foi.', 12, doc.lastAutoTable.finalY + 6);
+  await download(exportFileName(m, name, 'pdf'), doc.output('blob'));
+}
+async function exportXls() {
+  if (!window.XLSX) { toast('Export indisponible pour le moment (connexion ?).', true); return; }
+  const { m, name, notes } = exportData();
+  const wb = XLSX.utils.book_new(); const ws = XLSX.utils.aoa_to_sheet(buildReleveSheet(m, name, notes));
+  ws['!cols'] = [18, 6, 7, 7, 9, 12, 13, 13, 40].map((w) => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, 'Relevé');
+  await download(exportFileName(m, name, 'xlsx'), new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+}
+
+/* ====================== Démarrage ====================== */
+// Règles de l'entreprise : nuit de 22 h à 5 h ; nuit, dimanche et férié payés double (sans cumul).
+// Heures sup : +25 % de la 36e à la 43e heure de la semaine, +50 % à partir de la 44e.
+// IFM et congés payés : versés en fin de mission, affichés à part. Retenues 17,9 % (bulletin d'octobre 2026).
+function migrate() {
+  const d = store.data; if (!d) return;
+  if ((d.rulesV || 0) < 8) {
+    if (d.interim === undefined) d.interim = true;
+    d.agency = d.agency || 'accesud'; d.rulesV = 8; applyAgency(d); store.save(); return;
+  }
+  // Mise à jour automatique des règles de l'agence, sauf si la personne a modifié ses réglages.
+  const ag = AGENCIES[d.agency];
+  if (ag && ag.ready && !d.custom && (d.agencyVersion || 0) < ag.version) { applyAgency(d); store.save(); }
+}
+(async () => { try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch (e) {}
+  if (sb) sb.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY') { store.user = session?.user || store.user; S.view = 'newpass'; render(); }
+  });
+  const recovering = /type=recovery/.test(location.hash);
+  await store.init(); migrate();
+  S.view = recovering ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); syncBadge(); })();
+}
