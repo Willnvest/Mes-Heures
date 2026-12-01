@@ -27,7 +27,7 @@ const store = {
       if (res.error) throw res.error;
       row = res.data;
     } catch (e) {
-      this.status = 'offline';
+      this.status = 'offline'; this.err = String(e?.message || e?.code || e || 'erreur inconnue');
       if (!mine) this.data = null; // données d'un autre compte : on ne les montre pas
       return;
     }
@@ -60,8 +60,8 @@ const store = {
       const { error } = await sb.from('user_data').upsert({ user_id: this.user.id, state, updated_at: new Date(this.data.updatedAt || Date.now()).toISOString() });
       if (error) throw error;
       if (this.data && (this.data.updatedAt || 0) <= (state.updatedAt || 0)) { this.data.dirty = false; this.writeLocal(); }
-      this.status = 'ok';
-    } catch (e) { this.status = 'offline'; }
+      this.status = 'ok'; this.err = '';
+    } catch (e) { this.status = 'offline'; this.err = String(e?.message || e?.code || e || 'erreur inconnue'); }
     this.pushing = false;
     if (this.again) { this.again = false; await this.push(); }
     syncBadge();
@@ -71,7 +71,11 @@ const store = {
 };
 function syncBadge() {
   const el = document.getElementById('syncstate'); if (!el) return;
-  el.textContent = !store.user ? '' : store.data?.dirty ? (navigator.onLine ? 'Synchronisation…' : 'Hors connexion : sera envoyé au retour du réseau') : 'Enregistré dans votre compte ✓';
+  if (!store.user) { el.textContent = ''; return; }
+  if (!store.data?.dirty) { el.innerHTML = '<span class="ok">Enregistré dans votre compte ✓</span>'; return; }
+  if (!navigator.onLine) { el.textContent = 'Hors connexion : sera envoyé au retour du réseau.'; return; }
+  if (store.err && !store.pushing) { el.innerHTML = `<span class="warnt">Envoi vers le compte impossible.</span><br>Détail : ${esc(store.err)}<br><button class="btn soft" data-a="resync" style="margin-top:8px">Réessayer</button>`; return; }
+  el.textContent = 'Envoi en cours…';
 }
 window.addEventListener('online', () => { store.push(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') store.flush(); else if (store.user) { const before = store.data?.updatedAt; store.pull().then(() => { migrate(); if (store.data?.updatedAt !== before) render(); syncBadge(); }); } });
@@ -563,6 +567,7 @@ document.addEventListener('click', (ev) => {
     profedit: () => { S.profEdit = true; render(); },
     profcancel: () => { S.profEdit = false; render(); },
     clearf: () => { const i = b.closest('.fx').querySelector('input'); i.value = ''; i.focus(); },
+    resync: async () => { store.err = ''; syncBadge(); await store.push(); if (store.err) toast('Toujours impossible : envoyez-moi une capture du détail.', true); else toast('Enregistré dans votre compte.'); },
     acc: () => { S.acc = ds.v || null; render(); },
     backup: async () => {
       D().lastBackup = Date.now(); save();
@@ -871,5 +876,6 @@ function migrate() {
   });
   const recovering = /type=recovery/.test(location.hash);
   await store.init(); migrate();
-  S.view = recovering ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); syncBadge(); })();
+  S.view = recovering ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); syncBadge();
+  if (store.user && store.data?.dirty) store.push(); })();
 }
