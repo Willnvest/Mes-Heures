@@ -85,6 +85,7 @@ label.radio:has(input:checked){border-color:var(--blue);color:var(--blue)}input[
 select{appearance:auto}
 .seg3{display:flex;background:var(--soft);border-radius:12px;padding:3px}.seg3 button{flex:1;border:0;background:none;min-height:44px;border-radius:9px;font:700 15px Manrope,sans-serif;color:var(--ink);cursor:pointer}.seg3 button.on{background:var(--card);color:var(--blue)}
 details summary{cursor:pointer;padding:6px 0}
+label.filebtn{flex-direction:row;align-items:center;justify-content:center;font-size:16.5px;color:var(--blue)}
 #install{position:fixed;left:12px;right:12px;bottom:calc(74px + env(safe-area-inset-bottom));z-index:8;max-width:576px;margin:0 auto;background:var(--blue);color:#fff;border-radius:18px;padding:14px;display:none;gap:10px;align-items:center;box-shadow:0 8px 24px rgb(0 0 0/.25)}
 #install.show{display:flex}#install p{flex:1;margin:0;font-weight:700;font-size:15px}#install button{border:0;border-radius:12px;min-height:46px;padding:0 16px;font:800 15px Manrope,sans-serif;cursor:pointer}
 #install .go{background:#fff;color:var(--blue)}#install .no{background:transparent;color:#fff;opacity:.8;padding:0 8px}
@@ -1454,6 +1455,7 @@ const store = {
 };
 
 /* ====================== Outils ====================== */
+const APP_URL = 'https://willnvest.github.io/Mes-Heures/';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const H = (m) => formatDuration(m);
@@ -1554,7 +1556,7 @@ V.accueil = () => {
   <form class="card" id="f-start">
     <h3>Pour commencer</h3>
     <label><span>Votre prénom <span class="opt">(facultatif)</span></span><input name="name" autocomplete="given-name"></label>
-    <label>Votre taux horaire brut<span class="hint">Il figure sur votre contrat de mission ou votre bulletin.</span><div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label>
+    <label>Votre taux horaire brut<span class="hint">Il figure sur votre contrat de mission ou votre bulletin.</span><div class="unit"><input name="rate" inputmode="decimal" placeholder="ex. 12,31" required><span>€ / h</span></div></label>
     <label>Votre agence d'intérim<span class="hint">L'application applique ses règles de paie. Vous pourrez tout ajuster dans Réglages.</span><select name="agency">${agencyOptions('accesud')}</select></label>
     <button class="btn big">Commencer</button>
     <p class="small">Vos données restent privées : personne d'autre n'y a accès. Tout se modifie ensuite dans Réglages.</p>
@@ -1690,6 +1692,12 @@ V.reglages = () => {
     ${pct('pas', 'Impôt à la source', p.net.withholdingTaxPct, 'Taux indiqué sur votre bulletin (0 si vous ne savez pas).')}</section>
   <p class="small">Les changements s'appliquent à partir du mois en cours : les mois précédents gardent leurs anciens calculs.</p>
   <button class="btn big">Enregistrer</button></form>
+  <section class="card"><h3>Mes données</h3>
+    <p class="small">Vos journées restent enregistrées sur ce téléphone, même après les mises à jour. Pour changer de téléphone ou par sécurité, gardez une copie.</p>
+    <div class="two"><button class="btn soft" data-a="backup">Sauvegarder</button><label class="btn soft filebtn">Restaurer<input type="file" id="restore" accept=".json,application/json" hidden></label></div>
+    ${D().lastBackup ? `<p class="small">Dernière sauvegarde : ${esc(new Date(D().lastBackup).toLocaleDateString('fr-FR'))}</p>` : ''}</section>
+  <section class="card"><h3>Partager l'application</h3><p class="small">Envoyez ce lien à un collègue : il installe l'application et démarre avec un calendrier vide.</p>
+    <p><b>${esc(APP_URL)}</b></p><button class="btn soft" data-a="share">Partager le lien</button></section>
   <button class="btn line danger" data-a="wipe">Effacer toutes mes données</button>`;
 };
 
@@ -1823,17 +1831,27 @@ document.addEventListener('click', (ev) => {
     pickday: () => {
       const list = D().shifts.filter((s) => s.date === ds.date);
       if (list.length) { const s = list[0]; S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '', others: list.length - 1 }; }
-      else S.edit = { id: null, date: ds.date, start: '07:45', end: '19:00', pause: 0, note: '' };
+      else S.edit = { id: null, date: ds.date, start: '', end: '', pause: 0, note: '' };
       go('jour');
     },
-    addsame: () => { S.edit = { id: null, date: S.edit.date, start: '07:45', end: '19:00', pause: 0, note: '' }; render(); },
+    addsame: () => { S.edit = { id: null, date: S.edit.date, start: '', end: '', pause: 0, note: '' }; render(); },
     rest: async () => { if (!S.edit.id) { go('mois'); return; } if (!(await ask('Marquer ce jour en repos ?', 'Les horaires de ce jour seront supprimés.', 'Repos', true))) return; D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); toast('Jour passé en repos.'); go('mois'); },
     applyagency: async () => {
       const k = $('#agency-sel').value; const ag = AGENCIES[k];
       if (!(await ask(`Appliquer les réglages ${ag.name} ?`, 'Majorations, heures sup, pauses et retenues seront remplacées. Votre taux horaire est conservé.', 'Appliquer'))) return;
       D().agency = k; applyAgency(D()); save(); toast(`Réglages ${ag.name} appliqués.`); render();
     },
-    newday: () => { S.edit = { id: null, date: today(), start: '07:45', end: '19:00', pause: 0, note: '' }; go('jour'); },
+    backup: async () => {
+      D().lastBackup = Date.now(); save();
+      await download(`mes-heures-sauvegarde-${today()}.json`, new Blob([JSON.stringify(D(), null, 1)], { type: 'application/json' }));
+      render();
+    },
+    share: async () => {
+      const text = 'Mes heures : relevé d\'heures et salaire estimé. Installe l\'application ici : ' + APP_URL;
+      try { if (navigator.share) { await navigator.share({ title: 'Mes heures', text, url: APP_URL }); return; } } catch (e) { if (e?.name === 'AbortError') return; }
+      try { await navigator.clipboard.writeText(APP_URL); toast('Lien copié : collez-le dans un message.'); } catch (e) { toast(APP_URL); }
+    },
+    newday: () => { S.edit = { id: null, date: today(), start: '', end: '', pause: 0, note: '' }; go('jour'); },
     editday: () => { const s = D().shifts.find((x) => x.id === ds.id); S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '' }; go('jour'); },
     saveday: () => {
       readDay(); const e = S.edit;
@@ -1905,6 +1923,15 @@ document.addEventListener('change', (ev) => {
     else if (f === 'ok') it.ok = el.checked;
     else { it[f] = el.value || null; const clear = { date: ['date'], start: ['start', 'general'], end: ['end', 'general'] }[f] || []; it.issues = it.issues.filter((x) => !clear.includes(x.field)); }
     render(); return;
+  }
+  if (el.id === 'restore' && el.files && el.files[0]) {
+    el.files[0].text().then(async (txt) => {
+      let d; try { d = JSON.parse(txt); } catch (e) { toast('Fichier illisible.', true); return; }
+      if (!d || !Array.isArray(d.shifts) || !Array.isArray(d.params)) { toast('Ce fichier n\'est pas une sauvegarde « Mes heures ».', true); return; }
+      if (!(await ask('Restaurer cette sauvegarde ?', `${d.shifts.length} journée(s). Les données actuelles de ce téléphone seront remplacées.`, 'Restaurer', true))) return;
+      store.data = d; migrate(); save(); toast('Sauvegarde restaurée.'); go('mois');
+    });
+    return;
   }
   if (el.id === 'rdate' && el.value) { S.rd = el.value.length === 7 ? el.value + '-01' : el.value; render(); return; }
   if (el.form?.id === 'f-day') { readDay(); render(); }
@@ -2032,7 +2059,8 @@ function migrate() {
   const ag = AGENCIES[d.agency];
   if (ag && ag.ready && !d.custom && (d.agencyVersion || 0) < ag.version) { applyAgency(d); store.save(); }
 }
-(async () => { await store.init(); migrate(); S.view = store.data ? 'mois' : 'accueil'; render(); })();
+(async () => { try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch (e) {}
+  await store.init(); migrate(); S.view = store.data ? 'mois' : 'accueil'; render(); })();
 }
 
 
