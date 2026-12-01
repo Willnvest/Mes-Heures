@@ -87,7 +87,7 @@ select{appearance:auto}
 details summary{cursor:pointer;padding:6px 0}
 label.filebtn{flex-direction:row;align-items:center;justify-content:center;font-size:16.5px;color:var(--blue)}
 #install{position:fixed;left:12px;right:12px;bottom:calc(74px + env(safe-area-inset-bottom));z-index:8;max-width:576px;margin:0 auto;background:var(--blue);color:#fff;border-radius:18px;padding:14px;display:none;gap:10px;align-items:center;box-shadow:0 8px 24px rgb(0 0 0/.25)}
-#install.show{display:flex}#install p{flex:1;margin:0;font-weight:700;font-size:15px}#install button{border:0;border-radius:12px;min-height:46px;padding:0 16px;font:800 15px Manrope,sans-serif;cursor:pointer}
+#install.show{display:flex}#install p{flex:1;margin:0;font-weight:600;font-size:15px;line-height:1.4}#install b{font-weight:800}#install button{border:0;border-radius:12px;min-height:46px;padding:0 16px;font:800 15px Manrope,sans-serif;cursor:pointer}
 #install .go{background:#fff;color:var(--blue)}#install .no{background:transparent;color:#fff;opacity:.8;padding:0 8px}
 #tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}#tabs:empty{display:none}
 #tabs button{flex:1;border:0;background:none;min-height:62px;padding:8px 4px;font:700 12.5px Manrope,sans-serif;color:var(--mut);display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}
@@ -2067,27 +2067,37 @@ function migrate() {
 /* ====================== Installation et mises à jour ====================== */
 {
   const box = document.getElementById('install');
+  const ua = navigator.userAgent;
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  let dismissed = false; try { dismissed = sessionStorage.getItem('install-no') === '1'; } catch (e) {}
-  const hide = () => { box.className = ''; try { sessionStorage.setItem('install-no', '1'); } catch (e) {} };
+  const ios = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const android = /android/i.test(ua);
+  const samsung = /SamsungBrowser/i.test(ua);
+  const inApp = /FBAN|FBAV|Instagram|Line\/|Snapchat|; wv\)|WhatsApp/i.test(ua) || (ios && !/Safari/i.test(ua));
+  let later = false; try { later = sessionStorage.getItem('install-later') === '1'; } catch (e) {}
   let deferred = null;
+  const show = (html) => { box.innerHTML = html + '<button class="no" data-i="no" aria-label="Plus tard">✕</button>'; box.className = 'show'; };
+  const steps = () => {
+    if (inApp) return show(`<p>Pour installer l'application, ouvrez ce lien dans <b>${ios ? 'Safari' : 'Chrome'}</b> : touchez <b>${ios ? '⋯ ou ⬆︎' : '⋮'}</b> puis <b>« Ouvrir dans ${ios ? 'Safari' : 'Chrome'} »</b>.</p>`);
+    if (ios) return show('<p>Pour l\'avoir sur l\'écran d\'accueil : touchez <b>Partager</b> ⬆︎ en bas, puis <b>« Sur l\'écran d\'accueil »</b>, puis <b>Ajouter</b>.</p>');
+    if (samsung) return show('<p>Pour l\'avoir sur l\'écran d\'accueil : touchez le menu <b>≡</b>, puis <b>« Ajouter la page à » → « Écran d\'accueil »</b>.</p>');
+    if (android) return show('<p>Pour l\'avoir sur l\'écran d\'accueil : touchez <b>⋮</b> en haut à droite, puis <b>« Ajouter à l\'écran d\'accueil »</b> (ou « Installer l\'application »).</p>');
+  };
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault(); deferred = e;
-    if (standalone || dismissed) return;
-    box.innerHTML = '<p>Installer « Mes heures » sur ce téléphone</p><button class="no" data-i="no" aria-label="Plus tard">✕</button><button class="go" data-i="go">Installer</button>';
-    box.className = 'show';
+    if (standalone || later) return;
+    show('<p>Ajouter « Mes heures » sur l\'écran d\'accueil de ce téléphone</p><button class="go" data-i="go">Installer</button>');
   });
   box.addEventListener('click', async (e) => {
     const t = e.target.closest('[data-i]'); if (!t) return;
-    if (t.dataset.i === 'go' && deferred) { deferred.prompt(); const r = await deferred.userChoice; deferred = null; box.className = ''; if (r.outcome === 'accepted') toast('Application installée.'); }
-    else hide();
+    if (t.dataset.i === 'go' && deferred) {
+      deferred.prompt(); const r = await deferred.userChoice; deferred = null;
+      if (r.outcome === 'accepted') { box.className = ''; toast('Installée : l\'icône « Mes heures » est sur votre écran d\'accueil.'); }
+      else steps();
+    } else { box.className = ''; try { sessionStorage.setItem('install-later', '1'); } catch (e2) {} }
   });
   window.addEventListener('appinstalled', () => { box.className = ''; });
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (ios && !standalone && !dismissed) {
-    box.innerHTML = '<p>Pour installer : touchez <b>Partager</b> <span aria-hidden="true">⬆︎</span> puis <b>« Sur l\'écran d\'accueil »</b>.</p><button class="no" data-i="no" aria-label="Fermer">✕</button>';
-    box.className = 'show';
-  }
+  // Si le navigateur ne propose pas l'installation automatique, on affiche la marche à suivre.
+  if (!standalone && !later) setTimeout(() => { if (!deferred && !box.className) steps(); }, ios || inApp ? 300 : 2500);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
       setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000);
