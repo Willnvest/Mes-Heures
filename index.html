@@ -68,6 +68,9 @@ input[type=checkbox]{width:24px;height:24px;min-height:0;accent-color:var(--blue
 .steps li::before{content:counter(s);width:30px;height:30px;border-radius:99px;background:var(--blue);color:#fff;font-weight:800;display:grid;place-items:center}
 #f-set{display:flex;flex-direction:column;gap:12px}.lockset{display:contents}.lockset:disabled input,.lockset:disabled select{opacity:.6}
 .lockbar{border:2px solid var(--line)}.lockbar.open{border-color:var(--org);background:linear-gradient(var(--orgbg),var(--card) 80px)}
+.badge{display:inline-block;padding:5px 12px;border-radius:99px;font-weight:800;font-size:13.5px}.badge.ok{background:color-mix(in srgb,var(--green) 18%,transparent);color:var(--green)}.badge.warn{background:var(--orgbg);color:var(--org)}.badge.bad{background:color-mix(in srgb,var(--red) 15%,transparent);color:var(--red)}
+.band .prov{margin:0;font-size:13.5px;font-weight:700;color:#FFD39A;text-align:center}
+ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px}
 .diff{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;color:var(--ink);font-size:15px;max-height:40vh;overflow:auto}.diff small{color:var(--org);font-weight:700}
 .fx{display:flex;gap:8px;align-items:center}.fx input{flex:1}.fx .x{flex:none}
 .sheet .warnt{margin:0}
@@ -1443,8 +1446,19 @@ const store = {
   async init() {
     this.data = this.readLocal();
     if (!sb) { this.status = 'offline'; return; }
-    try { const { data } = await sb.auth.getSession(); this.user = data.session?.user || null; } catch (e) { this.user = null; }
+    let err = null;
+    try { const res = await sb.auth.getSession(); this.user = res.data?.session?.user || null; err = res.error || null; } catch (e) { this.user = null; err = e; }
+    if (!this.user && err && this.data?.owner) {
+      // Serveur injoignable ou en pause : la session ne peut pas être renouvelée. On garde l'accès aux données
+      // de CE téléphone (elles appartiennent déjà à ce compte) ; l'envoi reprendra quand le serveur répondra.
+      const saved = this.savedUser();
+      if (saved && saved.id === this.data.owner) { this.user = saved; this.status = 'offline'; this.err = serverError(err, err?.status); return; }
+    }
     if (this.user) await this.pull();
+  },
+  savedUser() {
+    try { for (const k of Object.keys(localStorage)) if (/^sb-.*-auth-token$/.test(k)) { const v = JSON.parse(localStorage.getItem(k)); if (v?.user?.id) return v.user; } } catch (e) {}
+    return null;
   },
   /** Récupère les données du compte et les fusionne avec celles du téléphone (la version la plus récente gagne). */
   async pull() {
@@ -1456,10 +1470,10 @@ const store = {
     let row = null;
     try {
       const res = await sb.from('user_data').select('state, updated_at').eq('user_id', this.user.id).maybeSingle();
-      if (res.error) throw res.error;
+      if (res.error) { res.error.status = res.error.status || res.status; throw res.error; }
       row = res.data;
     } catch (e) {
-      this.status = 'offline'; this.err = String(e?.message || e?.code || e || 'erreur inconnue');
+      this.status = 'offline'; this.err = serverError(e, e?.status);
       if (!mine) this.data = null; // données d'un autre compte : on ne les montre pas
       return;
     }
@@ -1489,11 +1503,11 @@ const store = {
     this.pushing = true;
     const { dirty, ...state } = this.data;
     try {
-      const { error } = await sb.from('user_data').upsert({ user_id: this.user.id, state, updated_at: new Date(this.data.updatedAt || Date.now()).toISOString() });
-      if (error) throw error;
+      const { error, status } = await sb.from('user_data').upsert({ user_id: this.user.id, state, updated_at: new Date(this.data.updatedAt || Date.now()).toISOString() });
+      if (error) { error.status = error.status || status; throw error; }
       if (this.data && (this.data.updatedAt || 0) <= (state.updatedAt || 0)) { this.data.dirty = false; this.writeLocal(); }
       this.status = 'ok'; this.err = '';
-    } catch (e) { this.status = 'offline'; this.err = String(e?.message || e?.code || e || 'erreur inconnue'); }
+    } catch (e) { this.status = 'offline'; this.err = serverError(e, e?.status); }
     this.pushing = false;
     if (this.again) { this.again = false; await this.push(); }
     syncBadge();
@@ -1525,8 +1539,17 @@ function syncBadge() {
 window.addEventListener('online', () => { store.push(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') store.flush(); else if (store.user) { const before = store.data?.updatedAt; store.pull().then(() => { migrate(); if (store.data?.updatedAt !== before) render(); syncBadge(); }); } });
 
+/** Message clair quand le serveur ne répond pas (pause du plan gratuit = code 540). */
+function serverError(e, status) {
+  const raw = String(e?.message || e?.code || e || '');
+  if (status === 540 || e?.status === 540 || /paused/i.test(raw)) return 'Le serveur est en pause. Vos données restent sur ce téléphone et partiront dès sa remise en route. Prévenez le responsable de l\'application.';
+  if (/fetch|network|load failed|timeout/i.test(raw) && navigator.onLine) return 'Le serveur ne répond pas pour le moment. Vos données restent sur ce téléphone et partiront dès son retour.';
+  return raw || 'erreur inconnue';
+}
 const authError = (e) => {
   const m = String(e?.message || e || '');
+  if (e?.status === 540 || /paused/i.test(m)) return 'Le serveur est en pause : réessayez plus tard et prévenez le responsable de l\'application.';
+  if (/fetch|network|failed/i.test(m) && navigator.onLine) return 'Le serveur ne répond pas pour le moment. Réessayez dans quelques minutes.';
   if (/invalid login credentials/i.test(m)) return 'E-mail ou mot de passe incorrect.';
   if (/email not confirmed/i.test(m)) return 'Confirmez d\'abord votre e-mail : ouvrez le lien reçu par mail.';
   if (/already registered|already exists/i.test(m)) return 'Un compte existe déjà avec cet e-mail : connectez-vous.';
@@ -1592,14 +1615,18 @@ function month() { return computeMonth(D().shifts, versions(), S.ym.y, S.ym.m); 
 function save() { store.save(); }
 const clone = (o) => JSON.parse(JSON.stringify(o));
 /** Garde une copie des réglages avant chaque changement, pour « Annuler ma dernière modification ». */
-function keepUndo(what) { const d = D(); d.undo = { params: clone(d.params), custom: !!d.custom, agency: d.agency, agencyVersion: d.agencyVersion, interim: d.interim, at: Date.now(), what }; }
+function keepUndo(what, changes = []) {
+  const d = D(); const at = Date.now();
+  d.undo = { params: clone(d.params), agency: d.agency, interim: d.interim, at, what };
+  d.history = (d.history || []).concat({ at, what, changes }).slice(-100); // historique des modifications de paramètres
+}
 /** Nouvelle version des réglages, valable à partir du mois en cours (les mois passés gardent leurs calculs). */
-function addVersion(p) {
-  const n = new Date(); const from = `${n.getFullYear()}-${pad(n.getMonth() + 1)}-01`;
+const monthStart = () => today().slice(0, 8) + '01';
+function addVersion(p, from = monthStart()) {
   p.validFrom = from; D().params = versions().filter((v) => v.validFrom !== from).concat(p);
 }
 /** Réglages de référence de l'agence (pour signaler un écart), ou null si l'agence n'est pas encore définie. */
-function agencyRef() { const ag = AGENCIES[D().agency]; if (!ag?.ready) return null; const r = clone(current()); ag.apply(r); return { name: ag.name, p: r }; }
+function agencyRef() { const k = current().agency || D().agency; const ag = AGENCIES[k]; if (!ag?.rules) return null; const r = clone(current()); applyRules(r, k); return { name: ag.name, p: r }; }
 const STACK = { max: 'une seule majoration (la nuit l\'emporte)', priority: 'une seule majoration (la nuit l\'emporte)', nightCumulative: 'la nuit s\'ajoute au dimanche / férié', additive: 'toutes s\'additionnent' };
 const pc = (v) => `${fr(v)} %`;
 const SETTINGS = [
@@ -1621,39 +1648,65 @@ const V = {};
 /* ====================== Agences d'intérim (réglages prédéfinis) ====================== */
 // Pour ajouter une agence : une entrée ici. Les personnes qui ont choisi cette agence et n'ont pas
 // modifié leurs réglages reçoivent automatiquement la nouvelle version (champ « version »).
+// Chaque agence a un profil de règles DÉCLARATIF (pas de code) et un statut de validation.
+// Pour ajouter des règles confirmées par un bulletin : remplir « rules », « sources », passer le statut
+// et augmenter « version ». Les salariés qui n'ont pas modifié leurs réglages reçoivent la mise à jour.
+// Ne JAMAIS remplir les règles d'une agence sans justificatif (bulletin + relevé du même mois).
+// Statuts : non_renseigne → a_verifier → verifie (contrôlé sur documents) → valide (contrôlé sur plusieurs mois).
 const AGENCIES = {
   accesud: {
-    name: 'Accesud', version: 1, ready: true,
-    note: 'Réglages vérifiés sur un bulletin et un relevé Accesud (octobre 2026).',
-    apply(p) {
-      p.night = { start: '22:00', end: '05:00' };
-      p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 150, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] };
-      p.overtime = { ...p.overtime, enabled: false };
-      p.breaksPaid = false; p.startRoundUpToHour = true;
-      p.interim = { ...p.interim, ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 };
-      p.net = { ...p.net, contributionsPct: 17.9 };
+    name: 'Accesud', version: 1, status: 'verifie',
+    sources: ['bulletin de paie d\'octobre 2026', 'relevé mensuel d\'heures Accesud d\'octobre 2026'],
+    rules: {
+      night: { start: '22:00', end: '05:00' },
+      premiums: { nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 150, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] },
+      overtime: { enabled: false },
+      breaksPaid: false, startRoundUpToHour: true,
+      interim: { ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 },
+      net: { contributionsPct: 17.9 },
     },
   },
-  adecco: { name: 'Adecco', version: 0, ready: false },
-  manpower: { name: 'Manpower', version: 0, ready: false },
-  autre: { name: 'Autre agence', version: 0, ready: false },
+  adecco: { name: 'Adecco', version: 0, status: 'non_renseigne', sources: [], rules: null }, // en attente : bulletin + relevé d'un collègue
+  manpower: { name: 'Manpower', version: 0, status: 'non_renseigne', sources: [], rules: null }, // aucun document pour l'instant
+  autre: { name: 'Autre agence', version: 0, status: 'non_renseigne', sources: [], rules: null },
 };
-/** Réglages de départ pour une agence pas encore définie : règles courantes, à ajuster dans Réglages. */
-function genericRules(p) {
-  p.night = { start: '22:00', end: '05:00' };
-  p.premiums = { ...p.premiums, nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 100, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] };
-  p.overtime = { ...p.overtime, enabled: true, weeklyThresholdHours: 35, tranches: [{ upToHours: 43, ratePct: 125 }, { upToHours: null, ratePct: 150 }], stacking: 'additive' };
-  p.breaksPaid = false; p.startRoundUpToHour = false;
-  p.interim = { ...p.interim, ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 };
-  p.net = { ...p.net, contributionsPct: 22 };
+/** Paramètres PROVISOIRES d'une agence sans règles vérifiées : uniquement des minimums prévus par le Code du travail,
+ *  aucune majoration de nuit, dimanche ou férié (elles dépendent de l'agence et de l'entreprise : à régler d'après le bulletin).
+ *  Heures sup +25 % de la 36e à la 43e heure, +50 % au-delà (art. L3121-36) ; IFM et congés payés 10 % (art. L1251-32 et L1251-19) ;
+ *  plage de nuit 21h-6h (art. L3122-2). Les cotisations (22 %) sont un ordre de grandeur, pas une règle. */
+const PROVISIONAL = {
+  night: { start: '21:00', end: '06:00' },
+  premiums: { nightPct: 100, sundayPct: 100, holidayPct: 100, saturdayPct: 100, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] },
+  overtime: { enabled: true, weeklyThresholdHours: 35, tranches: [{ upToHours: 43, ratePct: 125 }, { upToHours: null, ratePct: 150 }], stacking: 'additive' },
+  breaksPaid: false, startRoundUpToHour: false,
+  interim: { ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 },
+  net: { contributionsPct: 22 },
+};
+const STATUS = {
+  non_renseigne: ['Règles non renseignées', 'bad', 'Aucune règle de paie de cette agence n\'a encore été vérifiée sur un bulletin. L\'application utilise des paramètres provisoires : minimums légaux seulement (heures sup +25 % / +50 % au-delà de 35 h, IFM et congés payés 10 %), sans majoration de nuit, dimanche ou férié. Les montants sont provisoires : réglez les majorations d\'après votre bulletin, ou transmettez un bulletin et un relevé pour que les règles soient ajoutées.'],
+  a_verifier: ['Règles à vérifier', 'warn', 'Des règles ont été saisies mais pas encore confirmées par un bulletin. Les montants sont provisoires.'],
+  verifie: ['Vérifiées sur documents', 'ok', 'Règles contrôlées sur des documents réels. Une vérification sur un deuxième mois reste prévue.'],
+  valide: ['Règles validées', 'ok', 'Règles contrôlées sur plusieurs bulletins.'],
+};
+/** Fiabilité des règles d'une version de réglages. */
+function reliabilityOf(p) {
+  const key = p.agency || D()?.agency || 'autre'; const ag = AGENCIES[key] || AGENCIES.autre;
+  const st = ag.rules ? ag.status : 'non_renseigne';
+  return { key, ag, st, label: STATUS[st][0], cls: STATUS[st][1], text: STATUS[st][2], provisional: st === 'non_renseigne' || st === 'a_verifier', custom: !!p.custom };
 }
-/** Applique les règles de l'agence à toutes les versions (le taux horaire de chacun est conservé). */
-function applyAgency(d) {
-  const ag = AGENCIES[d.agency] || AGENCIES.autre;
-  for (const p of d.params) (ag.ready ? ag.apply : genericRules)(p);
-  d.agencyVersion = ag.version; d.custom = false;
+const badge = (r) => `<span class="badge ${r.cls}">${esc(r.label)}</span>`;
+/** Applique les règles d'une agence à une version de réglages (taux horaire, primes et impôt à la source conservés). */
+function applyRules(p, key) {
+  const ag = AGENCIES[key] || AGENCIES.autre; const R = clone(ag.rules || PROVISIONAL);
+  p.night = R.night; p.premiums = { ...p.premiums, ...R.premiums };
+  p.overtime = { ...p.overtime, ...R.overtime }; p.breaksPaid = R.breaksPaid; p.startRoundUpToHour = R.startRoundUpToHour;
+  p.interim = { ...p.interim, ...R.interim }; p.net = { ...p.net, ...R.net };
+  if (!p.indemnities) p.indemnities = [];
+  p.agency = key; p.agencyVersion = ag.version; p.custom = false;
 }
-const agencyOptions = (sel) => Object.entries(AGENCIES).map(([k, a]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${a.name}${!a.ready && k !== 'autre' ? ' (réglages en préparation)' : ''}</option>`).join('');
+/** Première installation : règles de l'agence sur l'unique version. */
+function applyAgency(d) { for (const p of d.params) applyRules(p, d.agency || 'autre'); }
+const agencyOptions = (sel) => Object.entries(AGENCIES).map(([k, a]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${a.name}${a.rules ? '' : ' (règles non vérifiées)'}</option>`).join('');
 
 V.compte = () => {
   const signup = S.authMode === 'signup';
@@ -1691,11 +1744,12 @@ V.accueil = () => {
 };
 
 V.mois = () => {
-  const m = month(); const t = m.totals;
+  const m = month(); const t = m.totals; const prov = reliabilityOf(m.paramsUsed).provisional;
   const head = `<header class="band">
     <div class="mnav"><button class="arrow" data-a="prev" aria-label="Mois précédent">‹</button><span>${esc(monthLabel(S.ym.y, S.ym.m))}</span><button class="arrow" data-a="next" aria-label="Mois suivant">›</button></div>
     <div class="hours"><b>${H(t.paidMin)}</b><span>travaillées · ${t.workedDays} jour${t.workedDays > 1 ? 's' : ''}</span></div>
-    <div class="money"><div><span>Brut estimé</span><b>${euros(m.pay.grossCents)}</b></div><div><span>Net estimé</span><b>${euros(m.pay.netBeforeTaxCents)}</b></div></div>
+    <div class="money"><div><span>Brut ${prov ? 'provisoire' : 'estimé'}</span><b>${euros(m.pay.grossCents)}</b></div><div><span>Net ${prov ? 'provisoire' : 'estimé'}</span><b>${euros(m.pay.netBeforeTaxCents)}</b></div></div>
+    ${prov ? '<p class="prov">Règles de paie de votre agence non vérifiées : montants provisoires (voir Mon salaire).</p>' : ''}
   </header>`;
   const actions = `<button class="btn soft" data-a="coller">Coller mon planning (remplit le calendrier)</button>`;
   // Calendrier du mois : semaines du lundi au dimanche, jours des mois voisins grisés
@@ -1753,16 +1807,21 @@ V.salaire = () => {
     MAJ_NUIT: `Supplément pour les heures entre ${prm.night.start} et ${prm.night.end}.`,
     MAJ_DIM: 'Supplément pour les heures faites le dimanche.',
     MAJ_FERIE: 'Supplément pour les heures faites un jour férié.',
-    MAJ_SAM: 'Les heures du samedi sont payées à 150 % (« Hrs Sup 150% » sur le bulletin).',
-    HS1: 'Les 8 premières heures supplémentaires de la semaine (lundi → dimanche).',
-    HS2: 'Les heures supplémentaires au-delà de 43 h dans la semaine.',
+    MAJ_SAM: `Les heures du samedi sont payées à ${fr(prm.premiums.saturdayPct ?? 100)} %.`,
+    HS1: 'Heures au-delà de la durée normale de la semaine (lundi → dimanche), 1re tranche.',
+    HS2: 'Heures supplémentaires de la 2e tranche, dans la semaine.',
     IFM: 'Prime de fin de mission, calculée sur tout ce qui précède.',
     ICCP: 'Indemnité de congés payés, calculée sur tout ce qui précède.',
   };
   const slip = D().slips[`${S.ym.y}-${S.ym.m}`];
   const ecart = slip != null ? slip - p.netAfterTaxCents : null;
+  const rel = reliabilityOf(prm);
+  const notSubject = new Set((prm.indemnities || []).filter((i) => !i.subjectToContributions).map((i) => `IND_${i.id}`));
+  const lineHtml = (l) => `<div class="ln"><div><b>${esc(l.label.replace(/^IFM.*/, 'Prime de fin de mission (IFM)').replace(/^ICCP.*/, 'Congés payés (ICCP)'))}</b><small>${esc(explain[l.code] || (l.code.startsWith('IND_') ? 'Prime ou indemnité de votre contrat.' : ''))}${l.base ? ` · ${esc(l.base)}` : ''}</small></div><b>${euros(l.amountCents)}</b></div>`;
   return `<div class="mnav plain"><button class="arrow" data-a="prev">‹</button><span>${esc(monthLabel(S.ym.y, S.ym.m))}</span><button class="arrow" data-a="next">›</button></div>
-  <section class="card total"><span>Salaire brut estimé</span><b>${euros(p.grossCents)}</b><span>Net estimé, avant impôt</span><b class="green">${euros(p.netBeforeTaxCents)}</b>
+  ${rel.provisional ? `<section class="card attn"><h3>⚠ Montants provisoires</h3><p class="small">Les règles de paie de ${esc(rel.ag.name)} ne sont pas encore vérifiées sur un bulletin. Ne vous fiez pas à ces montants pour l'instant. Le nombre d'heures, lui, dépend surtout de vos horaires saisis.</p><button class="btn soft" data-go="reglages">Voir les règles utilisées</button></section>` : ''}
+  ${!rel.provisional && rel.custom ? '<p class="small center">Calcul fait avec des réglages que vous avez modifiés.</p>' : ''}
+  <section class="card total"><span>Salaire brut ${rel.provisional ? 'provisoire' : 'estimé'}</span><b>${euros(p.grossCents)}</b><span>Net estimé, avant impôt</span><b class="green">${euros(p.netBeforeTaxCents)}</b>
     <p class="small">C'est une estimation. Le montant officiel est celui de votre bulletin de paie.</p></section>
   ${D().interim ? (() => { const ifm = Math.round(p.grossCents * prm.interim.ifmPct / 100); const iccp = Math.round((p.grossCents + ifm) * prm.interim.iccpPct / 100);
     return `<section class="card"><h3>À percevoir en fin de mission</h3><p class="small">Ces primes ne figurent pas sur le bulletin du mois : l'agence les verse à la fin de la mission. Montants acquis ce mois-ci (bruts, estimés) :</p>
@@ -1770,9 +1829,10 @@ V.salaire = () => {
     <div class="ln"><div><b>Congés payés (ICCP)</b><small>${fr(prm.interim.iccpPct)}&nbsp;% du brut + IFM</small></div><b>${euros(iccp)}</b></div>
     <div class="ln sum"><b>Total brut à venir</b><b>${euros(ifm + iccp)}</b></div></section>`; })() : ''}
   <section class="card"><h3>D'où vient ce montant</h3>
-    ${p.lines.map((l) => `<div class="ln"><div><b>${esc(l.label.replace(/^IFM.*/, 'Prime de fin de mission (IFM)').replace(/^ICCP.*/, 'Congés payés (ICCP)'))}</b><small>${esc(explain[l.code] || '')}${l.base ? ` · ${esc(l.base)}` : ''}</small></div><b>${euros(l.amountCents)}</b></div>`).join('') || '<p class="small">Aucune heure ce mois-ci.</p>'}
+    ${p.lines.filter((l) => !notSubject.has(l.code)).map(lineHtml).join('') || '<p class="small">Aucune heure ce mois-ci.</p>'}
     <div class="ln sum"><b>Total brut</b><b>${euros(p.grossCents)}</b></div>
     <div class="ln"><div><b>Cotisations sociales</b><small>Retenues sur le brut, estimées à ${fr(prm.net.contributionsPct)}&nbsp;%.</small></div><b>− ${euros(p.contributionsCents)}</b></div>
+    ${p.lines.filter((l) => notSubject.has(l.code)).map(lineHtml).join('')}
     <div class="ln sum"><b>Net estimé</b><b class="green">${euros(p.netBeforeTaxCents)}</b></div>
     ${p.withholdingCents ? `<div class="ln"><div><b>Impôt à la source</b><small>${fr(prm.net.withholdingTaxPct)}&nbsp;%</small></div><b>− ${euros(p.withholdingCents)}</b></div><div class="ln sum"><b>Net après impôt</b><b>${euros(p.netAfterTaxCents)}</b></div>` : ''}
   </section>
@@ -1790,11 +1850,15 @@ V.reglages = () => {
   const p = current(); const lock = !S.unlock;
   const t1 = p.overtime.tranches[0] || { upToHours: 43, ratePct: 125 }, t2 = p.overtime.tranches[1] || { ratePct: 150 };
   const pct = (name, label, val, hint) => `<label>${label}${hint ? `<span class="hint">${hint}</span>` : ''}<div class="unit"><input name="${name}" inputmode="decimal" value="${fr(val)}"><span>%</span></div></label>`;
-  const ag = AGENCIES[D().agency] || AGENCIES.autre; const u = D().undo;
-  return `<section class="card"><h3>Mon agence</h3>
-    <label>Agence d'intérim<select id="agency-sel" ${lock ? 'disabled' : ''}>${agencyOptions(D().agency || 'autre')}</select></label>
-    <p class="small">${ag.ready ? esc(ag.note) : 'Règles de cette agence pas encore enregistrées : réglages courants, à vérifier avec un bulletin.'}${D().custom ? ' <b class="warnt">Vous avez modifié ces réglages vous-même.</b>' : ''}</p>
-    <button class="btn soft" data-a="applyagency">${lock ? `Remettre les réglages ${esc(ag.name)} d'origine` : 'Appliquer les réglages de cette agence'}</button></section>
+  const rel = reliabilityOf(p); const ag = rel.ag; const u = D().undo; const hist = D().history || [];
+  const inds = p.indemnities || [];
+  const PER = { paidHour: 'par heure payée', workedDay: 'par jour travaillé', month: 'par mois' };
+  return `<section class="card"><h3>Règles de paie : ${esc(ag.name)}</h3><p>${badge(rel)}</p>
+    <p class="small">${esc(rel.text)}</p>
+    ${ag.sources.length ? `<p class="small">Contrôlées sur : ${esc(ag.sources.join(' et '))}.</p>` : ''}
+    ${rel.custom ? '<p class="warnt">Vous avez modifié ces réglages vous-même : ils ne suivent plus les règles de l\'agence.</p>' : ''}
+    <button class="btn soft" data-a="applyagency">${ag.rules ? `Remettre les règles ${esc(ag.name)} d'origine` : 'Remettre les paramètres provisoires'}</button>
+    <p class="small">Pour changer d'agence : onglet Profil.</p></section>
   ${lock ? `<section class="card lockbar"><h3>🔒 Réglages de calcul protégés</h3><p class="small">Ils comptent vos heures et estiment votre salaire, et sont déjà réglés pour votre agence. Une mauvaise valeur fausserait tous vos résultats : ne les changez que si votre bulletin de paie montre une autre règle.</p><button class="btn soft" data-a="unlock">Modifier ces réglages</button></section>`
     : `<section class="card lockbar open"><h3>Modification en cours</h3><p class="small">Changez seulement ce que votre bulletin montre. Rien n'est pris en compte avant « Enregistrer », et un récapitulatif vous sera montré pour confirmer.</p><button class="btn line" data-a="relock">Annuler sans enregistrer</button></section>`}
   <form id="f-set"><fieldset class="lockset" ${lock ? 'disabled' : ''}>
@@ -1810,8 +1874,8 @@ V.reglages = () => {
     <label class="check"><input type="checkbox" name="round" ${p.startRoundUpToHour ? 'checked' : ''}> Début compté à l'heure pleine<span class="hint">Un poste prévu à 7h45 est compté à partir de 8h00.</span></label></section>
   <section class="card"><h3>Heures supplémentaires</h3>
     <label class="check"><input type="checkbox" name="ot" ${p.overtime.enabled ? 'checked' : ''}> Compter les heures supplémentaires</label>
-    <label>À partir de<div class="unit"><input name="thr" inputmode="decimal" value="${fr(p.overtime.weeklyThresholdHours)}"><span>h/sem.</span></div></label>
-    ${pct('t1', `Payées jusqu'à ${t1.upToHours ?? 43} h`, t1.ratePct)}${pct('t2', `Au-delà de ${t1.upToHours ?? 43} h`, t2.ratePct)}</section>
+    <label>Heures normales par semaine<span class="hint">Au-delà, les heures sont supplémentaires (35 h en général).</span><div class="unit"><input name="thr" inputmode="decimal" value="${fr(p.overtime.weeklyThresholdHours)}"><span>h/sem.</span></div></label>
+    ${pct('t1', `Majoration jusqu'à ${t1.upToHours ?? 43} h`, t1.ratePct, '125 % = majorées de 25 %.')}${pct('t2', `Majoration au-delà de ${t1.upToHours ?? 43} h`, t2.ratePct, '150 % = majorées de 50 %.')}</section>
   <section class="card"><h3>Intérim</h3>
     <label class="check"><input type="checkbox" name="interim" ${D().interim ? 'checked' : ''}> Afficher l'IFM et les congés payés à percevoir en fin de mission<span class="hint">Ils ne sont pas comptés dans le salaire du mois, comme sur le bulletin.</span></label>
     ${pct('ifmPct', 'Taux IFM (fin de mission)', p.interim.ifmPct)}${pct('iccpPct', 'Taux congés payés (ICCP)', p.interim.iccpPct)}</section>
@@ -1819,7 +1883,20 @@ V.reglages = () => {
     ${pct('pas', 'Impôt à la source', p.net.withholdingTaxPct, 'Taux indiqué sur votre bulletin (0 si vous ne savez pas).')}</section>
   </fieldset>
   ${lock ? '' : '<p class="small">Les changements s\'appliquent à partir du mois en cours : les mois précédents gardent leurs anciens calculs.</p><button class="btn big">Enregistrer</button><button type="button" class="btn line" data-a="relock">Annuler sans enregistrer</button>'}</form>
+  <section class="card"><h3>Primes et indemnités</h3>
+    <p class="small">Primes prévues par votre contrat de mission (panier, transport, salissure…). N'ajoutez que celles qui figurent sur votre bulletin.</p>
+    ${inds.length ? inds.map((i) => `<div class="ln"><div><b>${esc(i.label)}</b><small>${euros(i.amountCents)} ${PER[i.per]} · ${i.subjectToContributions ? 'soumise à cotisations' : 'non soumise à cotisations'}${i.inIndemnityBase ? ' · comptée dans IFM et congés payés' : ''}</small></div>${lock ? '' : `<button class="x" data-a="rmind" data-id="${esc(i.id)}" aria-label="Retirer ${esc(i.label)}">✕</button>`}</div>`).join('') : '<p class="small">Aucune prime enregistrée.</p>'}
+    ${lock ? '<p class="small">Pour en ajouter ou en retirer : « Modifier ces réglages » plus haut.</p>' : `<form id="f-ind" class="card" style="padding:0;border:0">
+      <label>Nom de la prime<input name="label" maxlength="40" placeholder="ex. Prime de panier" required></label>
+      <div class="two"><label>Montant<div class="unit"><input name="amount" inputmode="decimal" placeholder="0,00" required><span>€</span></div></label>
+      <label>Versée<select name="per"><option value="workedDay">par jour travaillé</option><option value="paidHour">par heure payée</option><option value="month">par mois</option></select></label></div>
+      <label class="check"><input type="checkbox" name="subject" checked> Soumise à cotisations<span class="hint">Décochez pour une indemnité non soumise (ex. certains remboursements de frais) : elle s'ajoute au net.</span></label>
+      <label class="check"><input type="checkbox" name="inbase"> Comptée dans l'IFM et les congés payés</label>
+      <button class="btn soft">Ajouter cette prime</button></form>`}</section>
+  <section class="card"><h3>Historique des modifications</h3>${hist.length ? `<details><summary class="small">Voir les ${Math.min(30, hist.length)} dernières modifications</summary>${hist.slice(-30).reverse().map((e) => `<div class="ln"><div><b>${esc(e.what)}</b><small>${esc(new Date(e.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}${e.changes?.length ? ' · ' + esc(e.changes.join(' · ')) : ''}</small></div></div>`).join('')}</details>` : '<p class="small">Aucune modification pour l\'instant.</p>'}
+    <p class="small">Chaque changement vaut à partir de sa date : les mois précédents gardent leurs calculs.</p></section>
   ${u ? `<section class="card"><h3>Annuler ma dernière modification</h3><p class="small">${esc(u.what)} le ${esc(new Date(u.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}. Vous pouvez revenir aux réglages d'avant.</p><button class="btn soft" data-a="undo">Revenir comme avant</button></section>` : ''}
+  <button class="btn line" data-go="confidentialite">Confidentialité et données personnelles</button>
   <section class="card"><h3>Partager l'application</h3><p class="small">Envoyez ce lien à un collègue : il installe l'application et démarre avec un calendrier vide.</p>
     <p><b>${esc(APP_URL)}</b></p><button class="btn soft" data-a="share">Partager le lien</button></section>`;
 };
@@ -1828,7 +1905,7 @@ V.reglages = () => {
 const PROFILE = [['name', 'Prénom', 'given-name', ''], ['nom', 'Nom', 'family-name', ''], ['metier', 'Métier', 'organization-title', 'ex. élingueur'], ['tel', 'Téléphone', 'tel', ''], ['matricule', 'N° d\'intérimaire', 'off', 'il figure sur vos bulletins']];
 const profVal = (k) => (k === 'name' ? D().name : (D().profile || {})[k]) || '';
 V.profil = () => {
-  const p = current(); const ag = AGENCIES[D().agency] || AGENCIES.autre;
+  const p = current(); const rel = reliabilityOf(p);
   const info = S.profEdit
     ? `<form class="card" id="f-profil"><h3>Mes informations</h3><p class="small">Ajoutez, corrigez ou retirez (✕) ce que vous voulez. Tout est facultatif.</p>
       ${PROFILE.map(([k, l, ac, ph]) => `<label>${l}<div class="fx"><input name="${k}" value="${esc(profVal(k))}" autocomplete="${ac}" placeholder="${esc(ph)}" ${k === 'tel' ? 'type="tel" inputmode="tel"' : ''}><button type="button" class="x" data-a="clearf" aria-label="Retirer : ${l}">✕</button></div></label>`).join('')}
@@ -1840,8 +1917,13 @@ V.profil = () => {
       : S.acc === 'pw' ? `<form id="f-pw" class="card" style="padding:0;border:0"><label>Mot de passe actuel<input name="pw" type="password" autocomplete="current-password" required></label><label>Nouveau mot de passe<span class="hint">8 caractères minimum.</span><input name="npw" type="password" minlength="8" autocomplete="new-password" required></label><label>Nouveau mot de passe, encore une fois<input name="npw2" type="password" minlength="8" autocomplete="new-password" required></label><button class="btn">Changer mon mot de passe</button><button type="button" class="btn line" data-a="acc" data-v="">Annuler</button></form>`
         : '<div class="two"><button class="btn soft" data-a="acc" data-v="email">Changer d\'e-mail</button><button class="btn soft" data-a="acc" data-v="pw">Changer de mot de passe</button></div>';
   return `${info}
-  <form class="card" id="f-rate"><h3>Mon taux horaire</h3><p class="small">Agence : <b>${esc(ag.name)}</b>. Le taux figure sur votre contrat de mission ou votre bulletin. Un changement vaut à partir de ce mois-ci.</p>
+  <section class="card"><h3>Mon agence</h3>
+    <label>Agence d'intérim<select id="agency-sel">${agencyOptions(D().agency || 'autre')}</select></label>
+    <p>${badge(rel)}</p><p class="small">Un changement d'agence vaut à partir de ce mois-ci : les mois précédents gardent leurs calculs.</p>
+    <button class="btn soft" data-a="changeagency">Changer d'agence</button></section>
+  <form class="card" id="f-rate"><h3>Mon taux horaire</h3><p class="small">Il figure sur votre contrat de mission ou votre bulletin. Nouvelle mission avec un autre taux ? Indiquez la date de début.</p>
     <label>Taux horaire brut<div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label>
+    <label>À partir du<input type="date" name="from" value="${monthStart()}" min="${monthStart()}"></label>
     <button class="btn soft">Changer mon taux</button></form>
   <section class="card"><h3>Mon compte</h3>${row('E-mail', esc(store.user?.email || '—'))}<p class="small" id="syncstate"></p>
     <p class="small">Après une réinstallation ou sur un autre téléphone, connectez-vous avec le même e-mail : tout votre historique revient.</p>
@@ -1853,6 +1935,51 @@ V.profil = () => {
   <section class="card"><h3>Supprimer</h3><p class="small">Actions définitives. Faites d'abord une copie de secours si vous voulez garder vos heures.</p>
     <button class="btn line danger" data-a="wipe">Effacer toutes mes journées et réglages</button>
     <button class="btn line danger" data-a="delaccount">Supprimer mon compte</button></section>`;
+};
+
+/* ====================== Confidentialité ====================== */
+// Informations que seul le responsable de l'application peut fournir : tant qu'elles sont vides,
+// la page l'indique clairement au lieu d'inventer une identité ou une adresse.
+const PRIVACY = {
+  responsable: '',        // nom (ou nom de l'association / entreprise) du responsable du traitement
+  contact: '',            // adresse e-mail de contact pour les questions et les demandes sur les données
+  regionServeur: '',      // région de stockage choisie dans Supabase (Project Settings → General), ex. « Europe (Paris) »
+  baseLegale: '',         // décision du responsable, ex. « exécution du service demandé par l'utilisateur »
+  dureeInactifs: '',      // durée de conservation des comptes inactifs, si le responsable en fixe une (sinon : jusqu'à suppression)
+  majLe: '2 décembre 2026',
+};
+V.confidentialite = () => {
+  const todo = (v, what) => (v ? esc(v) : `<span class="warnt">[à compléter : ${what}]</span>`);
+  const sec = (t, body) => `<section class="card"><h3>${t}</h3>${body}</section>`;
+  return `<section class="card"><h3>Confidentialité</h3><p class="small">Ce que « Mes heures » enregistre sur vous, pourquoi, où, et comment tout supprimer. Mise à jour : ${esc(PRIVACY.majLe)}.</p></section>
+  ${sec('Qui est responsable ?', `<p>Responsable du traitement : ${todo(PRIVACY.responsable, 'nom du responsable')}.</p><p>Contact pour toute question ou demande : ${todo(PRIVACY.contact, 'adresse e-mail de contact')}.</p><p class="small">« Mes heures » est un outil personnel créé entre collègues. Il n'est lié à aucune agence d'intérim ni à aucun employeur.</p>`)}
+  ${sec('Ce qui est enregistré', `<ul class="plain">
+    <li><b>Votre adresse e-mail et votre mot de passe</b> : pour votre compte. Le mot de passe est chiffré par le service de connexion : personne ne peut le lire, pas même le responsable.</li>
+    <li><b>Vos horaires</b> : dates, heures de début et de fin, pauses, notes que vous écrivez.</li>
+    <li><b>Vos réglages de paie</b> : agence, taux horaire, majorations, primes, taux de cotisations et d'impôt que vous saisissez, montants reçus que vous indiquez pour comparer, et l'historique de vos modifications.</li>
+    <li><b>Votre profil, s'il est rempli</b> : prénom, nom, métier, téléphone, n° d'intérimaire. Tout est facultatif.</li></ul>
+    <p class="small">Rien d'autre : pas de localisation, pas de contacts, pas de publicité, pas de mesure d'audience.</p>`)}
+  ${sec('Pourquoi', `<p>Votre e-mail sert uniquement à vous connecter et à retrouver votre historique après une réinstallation ou un changement de téléphone, et à recevoir le lien « mot de passe oublié ».</p>
+    <p>Vos horaires servent à compter vos heures (jour, semaine, mois, nuit, dimanche, fériés) et à produire vos relevés d'heures.</p>
+    <p>Vos données de paie servent uniquement à <b>estimer</b> votre salaire, sur votre téléphone. Elles ne sont transmises à aucune agence ni à aucun employeur, et ne sont pas utilisées pour autre chose. Seul votre bulletin de paie fait foi.</p>
+    <p class="small">Base légale : vous utilisez l'application volontairement, pour votre propre usage ; elle ne peut pas fonctionner sans ces données. Base légale retenue : ${todo(PRIVACY.baseLegale, 'base légale à confirmer par le responsable')}.</p>`)}
+  ${sec('Où sont les données', `<p><b>Sur votre téléphone</b>, pour que l'application marche même sans réseau.</p>
+    <p><b>Dans votre compte en ligne</b>, chez Supabase (hébergeur de bases de données), région : ${todo(PRIVACY.regionServeur, 'région du serveur Supabase')}.</p>
+    <p>L'application elle-même est publiée par GitHub Pages. Des bibliothèques de programmes (connexion, PDF, Excel) sont chargées depuis les services jsDelivr et cdnjs (Cloudflare). Ces services voient l'adresse IP de votre téléphone quand l'application se charge, mais pas vos données.</p>
+    <p class="small">Prestataires utilisés : Supabase (comptes et données), GitHub (publication de l'application), jsDelivr et cdnjs/Cloudflare (bibliothèques).</p>`)}
+  ${sec('Qui peut voir vos informations', `<p><b>Vous seul</b>, une fois connecté. Le serveur vérifie à chaque demande que la ligne de données appartient bien au compte connecté : un collègue ne peut ni lire ni modifier vos données, même avec l'application.</p>
+    <p>Le responsable de l'application, en tant qu'administrateur du serveur, a techniquement accès à la base. Il s'engage à ne pas la consulter, sauf à votre demande, par exemple pour vous aider à récupérer vos données.</p>`)}
+  ${sec('Comment elles sont protégées', `<ul class="plain"><li>Connexion chiffrée (HTTPS) entre votre téléphone et le serveur.</li><li>Mot de passe de 8 caractères minimum, jamais stocké en clair.</li><li>Votre mot de passe actuel est demandé pour changer d'e-mail ou de mot de passe.</li><li>Chaque compte n'accède qu'à ses propres données (règles de sécurité du serveur).</li></ul>`)}
+  ${sec('Combien de temps', `<p>Vos données sont gardées <b>tant que votre compte existe</b>. Si vous supprimez votre compte, votre compte et toutes vos données en ligne sont effacés immédiatement, puis celles de ce téléphone.</p>
+    <p class="small">Le plan gratuit de l'hébergeur ne propose pas de sauvegardes téléchargeables par le responsable ; s'il existe des copies techniques chez l'hébergeur, elles relèvent de sa propre politique. Les « copies de secours » que vous téléchargez restent sur votre téléphone : vous seul pouvez les supprimer. Comptes inactifs : ${todo(PRIVACY.dureeInactifs, 'durée de conservation à décider par le responsable')}.</p>`)}
+  ${sec('Vos droits', `<p>Vous pouvez à tout moment :</p><ul class="plain">
+    <li><b>Consulter et corriger</b> vos informations : onglets Profil et Réglages.</li>
+    <li><b>Récupérer</b> toutes vos données dans un fichier : Profil → Copie de secours → Sauvegarder.</li>
+    <li><b>Tout effacer</b> en gardant votre compte : Profil → Supprimer → Effacer toutes mes journées et réglages.</li>
+    <li><b>Supprimer votre compte</b> : Profil → Supprimer → Supprimer mon compte. Écrivez SUPPRIMER pour confirmer. C'est immédiat et définitif.</li>
+    <li><b>Demander</b> la suppression ou une copie de vos données si vous n'avez plus accès à l'application : écrivez à ${todo(PRIVACY.contact, 'adresse e-mail de contact')}.</li></ul>
+    <p class="small">Si vous estimez que vos droits ne sont pas respectés, vous pouvez saisir la CNIL (cnil.fr).</p>`)}
+  <button class="btn line" data-go="reglages">Retour aux réglages</button>`;
 };
 
 V.coller = () => {
@@ -1930,14 +2057,14 @@ V.jour = () => {
 
 /* ====================== Affichage ====================== */
 const TABS = [['mois', 'Mes heures', '<path d="M4 6h16M4 12h16M4 18h10"/>'], ['salaire', 'Mon salaire', '<path d="M12 3v18M16.5 7.5c-1-1.3-2.6-2-4.5-2-2.5 0-4.5 1.3-4.5 3.2 0 4.3 9 2.3 9 6.6 0 1.9-2 3.2-4.5 3.2-2 0-3.6-.8-4.5-2.1"/>'], ['profil', 'Profil', '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.4-4 4.4-6 8-6s6.6 2 8 6"/>'], ['reglages', 'Réglages', '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>']];
-const TITLES = { coller: 'Coller mon planning', jour: 'Mes heures du jour', releve: 'Télécharger mon relevé' };
+const TITLES = { coller: 'Coller mon planning', jour: 'Mes heures du jour', releve: 'Télécharger mon relevé', confidentialite: 'Confidentialité' };
 function render() {
   if (sb && !store.user && S.view !== 'newpass') S.view = 'compte';
   else if (S.view === 'compte' || (!D() && S.view !== 'newpass')) S.view = D() ? 'mois' : 'accueil';
   $('#main').innerHTML = V[S.view]();
   const inTab = TABS.some(([k]) => k === S.view);
   $('#tabs').innerHTML = D() && inTab ? TABS.map(([k, l, ic]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${l}</button>`).join('') : '';
-  $('#top').innerHTML = TITLES[S.view] ? `<button class="back" data-a="home" aria-label="Retour">‹</button>${TITLES[S.view]}` : '';
+  $('#top').innerHTML = TITLES[S.view] ? `<button class="back" ${S.view === 'confidentialite' ? 'data-go="reglages"' : 'data-a="home"'} aria-label="Retour">‹</button>${TITLES[S.view]}` : '';
   $('#top').hidden = !TITLES[S.view];
   document.body.dataset.view = S.view;
   syncBadge();
@@ -1993,10 +2120,24 @@ document.addEventListener('click', (ev) => {
     addsame: () => { S.edit = { id: null, date: S.edit.date, start: '', end: '', pause: 0, note: '' }; render(); },
     rest: async () => { if (!S.edit.id) { go('mois'); return; } if (!(await ask('Marquer ce jour en repos ?', 'Les horaires de ce jour seront supprimés.', 'Repos', true))) return; D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); toast('Jour passé en repos.'); go('mois'); },
     applyagency: async () => {
+      const p0 = current(); const k = p0.agency || D().agency || 'autre'; const ag = AGENCIES[k] || AGENCIES.autre;
+      if (!(await ask(ag.rules ? `Remettre les règles ${ag.name} ?` : 'Remettre les paramètres provisoires ?', 'Majorations, heures sup, pauses et retenues reprennent les valeurs d\'origine à partir de ce mois-ci. Votre taux horaire, vos primes et votre impôt à la source sont conservés. Les mois précédents ne changent pas.', 'Remettre'))) return;
+      keepUndo(ag.rules ? `Règles ${ag.name} remises` : 'Paramètres provisoires remis'); const p = clone(p0); applyRules(p, k); addVersion(p);
+      S.unlock = false; save(); toast('Réglages d\'origine remis.'); render();
+    },
+    changeagency: async () => {
       const k = $('#agency-sel').value; const ag = AGENCIES[k]; const was = AGENCIES[D().agency] || AGENCIES.autre;
-      const text = (k !== D().agency ? `Vous passez de ${was.name} à ${ag.name}. ` : '') + 'Majorations, heures sup, pauses et retenues seront remplacées par celles de l\'agence, pour tous les mois. Votre taux horaire est conservé.' + (ag.ready ? '' : ' Attention : les règles de cette agence ne sont pas encore vérifiées.');
-      if (!(await ask(`Appliquer les réglages ${ag.name} ?`, text, 'Appliquer'))) return;
-      keepUndo(`Réglages ${ag.name} appliqués`); D().agency = k; applyAgency(D()); S.unlock = false; save(); toast(`Réglages ${ag.name} appliqués.`); render();
+      if (k === D().agency) { toast(`${ag.name} est déjà votre agence.`); return; }
+      const text = `À partir de ce mois-ci, les règles de ${ag.name} remplacent celles de ${was.name}. Votre taux horaire et vos primes sont conservés ; les mois précédents gardent leurs calculs.` + (ag.rules ? '' : ` Attention : les règles de ${ag.name} ne sont pas encore vérifiées. Des paramètres provisoires seront utilisés et les montants seront marqués « provisoires ».`);
+      if (!(await ask(`Passer chez ${ag.name} ?`, text, 'Changer d\'agence'))) { render(); return; }
+      keepUndo(`Agence : ${was.name} → ${ag.name}`); const p = clone(current()); applyRules(p, k); addVersion(p); D().agency = k;
+      save(); toast(`Agence ${ag.name} enregistrée.`); render();
+    },
+    rmind: async () => {
+      const o = current(); const ind = (o.indemnities || []).find((i) => i.id === ds.id); if (!ind) return;
+      if (!(await ask('Retirer cette prime ?', `${ind.label} : elle ne sera plus comptée à partir de ce mois-ci. Les mois précédents ne changent pas.`, 'Retirer', true))) return;
+      keepUndo(`Prime retirée : ${ind.label}`); const p = clone(o); p.indemnities = p.indemnities.filter((i) => i.id !== ind.id); p.custom = true; addVersion(p);
+      S.unlock = false; save(); toast('Prime retirée.'); render();
     },
     unlock: async () => {
       if (!(await ask('Modifier les réglages de calcul ?', 'Ces réglages servent à compter vos heures (nuit, dimanche, pauses…) et à estimer votre salaire (majorations, cotisations). Une erreur fausserait tous vos calculs. Ne les modifiez que si votre bulletin de paie montre une règle différente.', 'Je comprends, modifier'))) return;
@@ -2006,7 +2147,8 @@ document.addEventListener('click', (ev) => {
     undo: async () => {
       const u = D().undo; if (!u) return;
       if (!(await ask('Revenir aux réglages d\'avant ?', `Annule : ${u.what} (${new Date(u.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}). Vos journées ne changent pas.`, 'Revenir comme avant'))) return;
-      Object.assign(D(), { params: u.params, custom: u.custom, agency: u.agency, agencyVersion: u.agencyVersion, interim: u.interim }); delete D().undo;
+      Object.assign(D(), { params: u.params, agency: u.agency, interim: u.interim }); delete D().undo;
+      D().history = (D().history || []).concat({ at: Date.now(), what: `Annulé : ${u.what}`, changes: [] }).slice(-100);
       S.unlock = false; save(); toast('Réglages d\'avant rétablis.'); render();
     },
     profedit: () => { S.profEdit = true; render(); },
@@ -2099,9 +2241,9 @@ document.addEventListener('submit', async (ev) => {
     const cents = Math.round(num(f.rate.value) * 100);
     if (!(cents > 0)) { toast('Indiquez votre taux horaire, ex. 12,31.', true); return; }
     const p = defaultPayParams('2000-01-01', cents);
-    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: true, agency: f.agency.value, rulesV: 8 };
+    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: true, agency: f.agency.value, rulesV: 9, history: [] };
     applyAgency(store.data);
-    if (!AGENCIES[f.agency.value].ready) toast('Réglages courants appliqués : vérifiez-les dans Réglages avec un bulletin.', false);
+    if (!AGENCIES[f.agency.value].rules) toast('Règles de cette agence pas encore vérifiées : montants provisoires. Voir Réglages.', false);
     save(); go('mois');
   }
   if (f.id === 'f-slip') {
@@ -2124,12 +2266,25 @@ document.addEventListener('submit', async (ev) => {
     } catch (e) { toast(String(e), true); return; }
     p.breaksPaid = f.paidb.checked; p.startRoundUpToHour = f.round.checked;
     const interim = f.interim.checked; const ref = agencyRef();
-    const list = SETTINGS.filter(([, g]) => g(o) !== g(p)).map(([l, g, fmt, rule]) => `<li>${l} : ${esc(fmt(g(o)))} → <b>${esc(fmt(g(p)))}</b>${rule && ref && g(ref.p) !== g(p) ? `<br><small>⚠ Règle ${esc(ref.name)} : ${esc(fmt(g(ref.p)))}</small>` : ''}</li>`);
-    if (interim !== !!D().interim) list.push(`<li>IFM et congés payés : <b>${interim ? 'affichés' : 'masqués'}</b></li>`);
+    const diffs = SETTINGS.filter(([, g]) => g(o) !== g(p));
+    const list = diffs.map(([l, g, fmt, rule]) => `<li>${l} : ${esc(fmt(g(o)))} → <b>${esc(fmt(g(p)))}</b>${rule && ref && g(ref.p) !== g(p) ? `<br><small>⚠ Règle ${esc(ref.name)} : ${esc(fmt(g(ref.p)))}</small>` : ''}</li>`);
+    const texts = diffs.map(([l, g, fmt]) => `${l} : ${fmt(g(o))} → ${fmt(g(p))}`);
+    if (interim !== !!D().interim) { list.push(`<li>IFM et congés payés : <b>${interim ? 'affichés' : 'masqués'}</b></li>`); texts.push(`IFM et congés payés ${interim ? 'affichés' : 'masqués'}`); }
     if (!list.length) { S.unlock = false; toast('Aucun changement.'); render(); return; }
     if (!(await ask('Confirmer ces changements ?', 'Ils changent le calcul de vos heures et de votre salaire à partir de ce mois-ci. Vous pourrez revenir en arrière avec « Revenir comme avant ».', 'Enregistrer', false, { html: `<ul class="diff">${list.join('')}</ul>` }))) return;
-    keepUndo('Réglages de calcul modifiés'); addVersion(p); D().interim = interim; D().custom = true;
+    keepUndo('Réglages de calcul modifiés', texts); p.custom = true; addVersion(p); D().interim = interim;
     S.unlock = false; save(); toast('Réglages enregistrés.'); render();
+  }
+  if (f.id === 'f-ind') {
+    const label = f.label.value.trim(); const raw = f.amount.value.trim(); const cents = Math.round(num(raw) * 100);
+    if (!label) { toast('Indiquez le nom de la prime.', true); return; }
+    if (!raw || !(cents >= 1 && cents <= 50000)) { toast('Montant : entre 0,01 et 500 €.', true); return; }
+    const PER = { paidHour: 'par heure payée', workedDay: 'par jour travaillé', month: 'par mois' };
+    const ind = { id: uuid(), label, amountCents: cents, per: f.per.value, subjectToContributions: f.subject.checked, inIndemnityBase: f.inbase.checked };
+    const desc = `${label} : ${euros(cents)} ${PER[ind.per]}${ind.subjectToContributions ? '' : ', non soumise à cotisations'}`;
+    if (!(await ask('Ajouter cette prime ?', `${desc}. Elle sera comptée à partir de ce mois-ci.`, 'Ajouter'))) return;
+    keepUndo(`Prime ajoutée : ${label}`, [desc]); const p = clone(current()); p.indemnities = [...(p.indemnities || []), ind]; p.custom = true; addVersion(p);
+    S.unlock = false; save(); toast('Prime ajoutée.'); render();
   }
   if (f.id === 'f-profil') {
     const vals = Object.fromEntries(PROFILE.map(([k]) => [k, f.elements[k].value.trim()]));
@@ -2145,8 +2300,11 @@ document.addEventListener('submit', async (ev) => {
     if (cents === o.hourlyRateCents) { toast('Taux inchangé.'); return; }
     const ch = Math.round(((cents - o.hourlyRateCents) / o.hourlyRateCents) * 100);
     const warn = Math.abs(ch) >= 20 ? `<p class="warnt">⚠ ${ch > 0 ? 'Hausse' : 'Baisse'} de ${Math.abs(ch)} % : vérifiez le montant et la virgule.</p>` : '';
-    if (!(await ask('Changer votre taux horaire ?', `De ${euros(o.hourlyRateCents)} à ${euros(cents)} de l'heure, à partir de ce mois-ci (jours déjà saisis ce mois compris). Les mois précédents ne changent pas.`, 'Changer', false, { html: warn }))) { render(); return; }
-    keepUndo('Taux horaire changé'); const p = clone(o); p.hourlyRateCents = cents; addVersion(p); save(); toast('Taux horaire enregistré.'); render();
+    const from = f.from.value || monthStart();
+    if (!isValidISODate(from) || from < monthStart()) { toast('Date : à partir du 1er de ce mois au plus tôt (les mois passés ne sont pas modifiés).', true); return; }
+    if (!(await ask('Changer votre taux horaire ?', `De ${euros(o.hourlyRateCents)} à ${euros(cents)} de l'heure, à partir du ${formatDateFR(from)} (jours déjà saisis depuis cette date compris). Les jours d'avant ne changent pas.`, 'Changer', false, { html: warn }))) { render(); return; }
+    keepUndo('Taux horaire changé', [`${euros(o.hourlyRateCents)} → ${euros(cents)} à partir du ${formatDateFR(from)}`]);
+    const p = clone(resolveParams(versions(), from)); p.hourlyRateCents = cents; addVersion(p, from); save(); toast('Taux horaire enregistré.'); render();
   }
   if (f.id === 'f-email' || f.id === 'f-pw') {
     const reauth = async () => { const { error } = await sb.auth.signInWithPassword({ email: store.user.email, password: f.pw.value }); if (error) throw (/invalid login/i.test(error.message) ? 'Mot de passe actuel incorrect.' : error); };
@@ -2290,13 +2448,15 @@ async function exportPdf() {
     didParseCell: (c) => { const r = rows[c.row.index]; if (c.section !== 'body' || !r) return; if (r.kind === 'week') { c.cell.styles.fillColor = [232, 238, 245]; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'month') { c.cell.styles.fillColor = [20, 54, 92]; c.cell.styles.textColor = 255; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'rest') c.cell.styles.textColor = 150; } });
   const p = m.pay; const eur = (c) => euros(c).replace(/ /g, ' ');
   doc.autoTable({ head: [['Salaire estimé', 'Base', 'Montant']], body: [...p.lines.map((l) => [l.label, l.base || '', eur(l.amountCents)]), ['Total brut estimé', '', eur(p.grossCents)], ['Cotisations estimées', '', '- ' + eur(p.contributionsCents)], ['Net estimé avant impôt', '', eur(p.netBeforeTaxCents)]], styles: { fontSize: 8 }, headStyles: { fillColor: [20, 54, 92] }, tableWidth: 150 });
-  doc.setFontSize(7); doc.text('Estimation personnelle — seul le bulletin de paie fait foi.', 12, doc.lastAutoTable.finalY + 6);
+  doc.setFontSize(7); doc.text((reliabilityOf(m.paramsUsed).provisional ? 'ESTIMATION PROVISOIRE : règles de paie de l\'agence non vérifiées. ' : '') + 'Estimation personnelle — seul le bulletin de paie fait foi.', 12, doc.lastAutoTable.finalY + 6);
   await download(exportFileName(m, name, 'pdf'), doc.output('blob'));
 }
 async function exportXls() {
   if (!window.XLSX) { toast('Export indisponible pour le moment (connexion ?).', true); return; }
   const { m, name, notes } = exportData();
-  const wb = XLSX.utils.book_new(); const ws = XLSX.utils.aoa_to_sheet(buildReleveSheet(m, name, notes));
+  const aoa = buildReleveSheet(m, name, notes);
+  if (reliabilityOf(m.paramsUsed).provisional) aoa.push([], ['ESTIMATION PROVISOIRE : règles de paie de l\'agence non vérifiées.']);
+  const wb = XLSX.utils.book_new(); const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [18, 6, 7, 7, 9, 12, 13, 13, 40].map((w) => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, 'Relevé');
   await download(exportFileName(m, name, 'xlsx'), new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
@@ -2307,13 +2467,19 @@ async function exportXls() {
 // IFM et congés payés : versés en fin de mission, affichés à part. Retenues 17,9 % (bulletin d'octobre 2026).
 function migrate() {
   const d = store.data; if (!d) return;
-  if ((d.rulesV || 0) < 8) {
-    if (d.interim === undefined) d.interim = true;
-    d.agency = d.agency || 'accesud'; d.rulesV = 8; applyAgency(d); store.save(); return;
+  let changed = false;
+  if ((d.rulesV || 0) < 8) { if (d.interim === undefined) d.interim = true; d.agency = d.agency || 'accesud'; d.rulesV = 8; applyAgency(d); changed = true; }
+  // v9 : chaque version de réglages garde son agence et son état (modifiée ou non) ; valeurs inchangées.
+  if (d.rulesV < 9) {
+    for (const p of d.params) { if (!p.agency) { p.agency = d.agency || 'autre'; p.agencyVersion = d.agencyVersion || 0; p.custom = !!d.custom; } if (!p.indemnities) p.indemnities = []; }
+    d.history = d.history || []; delete d.custom; delete d.agencyVersion; d.rulesV = 9; changed = true;
   }
-  // Mise à jour automatique des règles de l'agence, sauf si la personne a modifié ses réglages.
-  const ag = AGENCIES[d.agency];
-  if (ag && ag.ready && !d.custom && (d.agencyVersion || 0) < ag.version) { applyAgency(d); store.save(); }
+  // Mise à jour automatique quand les règles d'une agence sont complétées, sauf réglages modifiés par la personne.
+  for (const p of d.params) {
+    const ag = AGENCIES[p.agency];
+    if (ag?.rules && !p.custom && (p.agencyVersion || 0) < ag.version) { applyRules(p, p.agency); changed = true; }
+  }
+  if (changed) store.save();
 }
 (async () => { try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch (e) {}
   if (sb) sb.auth.onAuthStateChange((event, session) => {
