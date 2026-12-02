@@ -1740,6 +1740,7 @@ V.accueil = () => {
     <label>Votre agence d'intérim<span class="hint">L'application applique ses règles de paie. Vous pourrez tout ajuster dans Réglages.</span><select name="agency">${agencyOptions('accesud')}</select></label>
     <button class="btn big">Commencer</button>
     <p class="small">Vos données restent privées : personne d'autre n'y a accès. Tout se modifie ensuite dans Réglages.</p>
+    <p class="small">Le salaire affiché sera une estimation indicative, sans valeur contractuelle : seul votre bulletin de paie fait foi.</p>
   </form>`;
 };
 
@@ -1822,7 +1823,8 @@ V.salaire = () => {
   ${rel.provisional ? `<section class="card attn"><h3>⚠ Montants provisoires</h3><p class="small">Les règles de paie de ${esc(rel.ag.name)} ne sont pas encore vérifiées sur un bulletin. Ne vous fiez pas à ces montants pour l'instant. Le nombre d'heures, lui, dépend surtout de vos horaires saisis.</p><button class="btn soft" data-go="reglages">Voir les règles utilisées</button></section>` : ''}
   ${!rel.provisional && rel.custom ? '<p class="small center">Calcul fait avec des réglages que vous avez modifiés.</p>' : ''}
   <section class="card total"><span>Salaire brut ${rel.provisional ? 'provisoire' : 'estimé'}</span><b>${euros(p.grossCents)}</b><span>Net estimé, avant impôt</span><b class="green">${euros(p.netBeforeTaxCents)}</b>
-    <p class="small">C'est une estimation. Le montant officiel est celui de votre bulletin de paie.</p></section>
+    <p class="small">Estimation indicative, sans valeur contractuelle : ce n'est pas une promesse de salaire et un écart avec votre paie réelle est possible. Seul votre bulletin de paie fait foi.</p>
+    <details><summary class="small">Lire l'avertissement complet</summary><p class="small">${esc(AVERTISSEMENT)}</p></details></section>
   ${D().interim ? (() => { const ifm = Math.round(p.grossCents * prm.interim.ifmPct / 100); const iccp = Math.round((p.grossCents + ifm) * prm.interim.iccpPct / 100);
     return `<section class="card"><h3>À percevoir en fin de mission</h3><p class="small">Ces primes ne figurent pas sur le bulletin du mois : l'agence les verse à la fin de la mission. Montants acquis ce mois-ci (bruts, estimés) :</p>
     <div class="ln"><div><b>Prime de fin de mission (IFM)</b><small>${fr(prm.interim.ifmPct)}&nbsp;% du brut du mois</small></div><b>${euros(ifm)}</b></div>
@@ -1941,13 +1943,15 @@ V.profil = () => {
 // Informations que seul le responsable de l'application peut fournir : tant qu'elles sont vides,
 // la page l'indique clairement au lieu d'inventer une identité ou une adresse.
 const PRIVACY = {
-  responsable: '',        // nom (ou nom de l'association / entreprise) du responsable du traitement
-  contact: '',            // adresse e-mail de contact pour les questions et les demandes sur les données
-  regionServeur: '',      // région de stockage choisie dans Supabase (Project Settings → General), ex. « Europe (Paris) »
-  baseLegale: '',         // décision du responsable, ex. « exécution du service demandé par l'utilisateur »
-  dureeInactifs: '',      // durée de conservation des comptes inactifs, si le responsable en fixe une (sinon : jusqu'à suppression)
+  responsable: 'Will\'nvest', // nom (ou nom de l'association / entreprise) du responsable du traitement
+  contact: 'willnvest.mars@gmail.com', // adresse e-mail de contact pour les questions et les demandes sur les données
+  regionServeur: 'Londres, Royaume-Uni (eu-west-2)', // région de stockage choisie dans Supabase (Project Settings → General), ex. « Europe (Paris) »
+  baseLegale: 'exécution du service demandé par l\'utilisateur, qui crée son compte volontairement pour suivre ses propres heures', // décision du responsable, ex. « exécution du service demandé par l'utilisateur »
+  dureeInactifs: 'supprimés après 2 ans sans aucune connexion, après un e-mail d\'avertissement', // durée de conservation des comptes inactifs, si le responsable en fixe une (sinon : jusqu'à suppression)
   majLe: '2 décembre 2026',
 };
+/** Mise en garde sur l'estimation du salaire (affichée dans Mon salaire, la page Confidentialité et les exports). */
+const AVERTISSEMENT = 'Les montants affichés sont une estimation indicative, calculée automatiquement à partir des horaires et des paramètres saisis par l\'utilisateur. Ils ne constituent ni une promesse de rémunération, ni un engagement de l\'éditeur de l\'application, de l\'agence d\'intérim ou de l\'employeur, et n\'ont aucune valeur contractuelle. Des écarts avec la paie réellement versée peuvent exister, notamment en raison des règles propres à l\'agence ou à l\'entreprise, des conventions collectives, des primes, absences, cotisations, régularisations et arrondis, ou d\'erreurs de saisie. Seuls le bulletin de paie et le contrat de mission font foi. En cas de doute, adressez-vous à votre agence. L\'éditeur ne peut être tenu responsable des décisions prises sur la seule base de ces estimations.';
 V.confidentialite = () => {
   const todo = (v, what) => (v ? esc(v) : `<span class="warnt">[à compléter : ${what}]</span>`);
   const sec = (t, body) => `<section class="card"><h3>${t}</h3>${body}</section>`;
@@ -1963,6 +1967,7 @@ V.confidentialite = () => {
     <p>Vos horaires servent à compter vos heures (jour, semaine, mois, nuit, dimanche, fériés) et à produire vos relevés d'heures.</p>
     <p>Vos données de paie servent uniquement à <b>estimer</b> votre salaire, sur votre téléphone. Elles ne sont transmises à aucune agence ni à aucun employeur, et ne sont pas utilisées pour autre chose. Seul votre bulletin de paie fait foi.</p>
     <p class="small">Base légale : vous utilisez l'application volontairement, pour votre propre usage ; elle ne peut pas fonctionner sans ces données. Base légale retenue : ${todo(PRIVACY.baseLegale, 'base légale à confirmer par le responsable')}.</p>`)}
+  ${sec('Estimation du salaire : avertissement', `<p>${esc(AVERTISSEMENT)}</p>`)}
   ${sec('Où sont les données', `<p><b>Sur votre téléphone</b>, pour que l'application marche même sans réseau.</p>
     <p><b>Dans votre compte en ligne</b>, chez Supabase (hébergeur de bases de données), région : ${todo(PRIVACY.regionServeur, 'région du serveur Supabase')}.</p>
     <p>L'application elle-même est publiée par GitHub Pages. Des bibliothèques de programmes (connexion, PDF, Excel) sont chargées depuis les services jsDelivr et cdnjs (Cloudflare). Ces services voient l'adresse IP de votre téléphone quand l'application se charge, mais pas vos données.</p>
@@ -2448,7 +2453,7 @@ async function exportPdf() {
     didParseCell: (c) => { const r = rows[c.row.index]; if (c.section !== 'body' || !r) return; if (r.kind === 'week') { c.cell.styles.fillColor = [232, 238, 245]; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'month') { c.cell.styles.fillColor = [20, 54, 92]; c.cell.styles.textColor = 255; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'rest') c.cell.styles.textColor = 150; } });
   const p = m.pay; const eur = (c) => euros(c).replace(/ /g, ' ');
   doc.autoTable({ head: [['Salaire estimé', 'Base', 'Montant']], body: [...p.lines.map((l) => [l.label, l.base || '', eur(l.amountCents)]), ['Total brut estimé', '', eur(p.grossCents)], ['Cotisations estimées', '', '- ' + eur(p.contributionsCents)], ['Net estimé avant impôt', '', eur(p.netBeforeTaxCents)]], styles: { fontSize: 8 }, headStyles: { fillColor: [20, 54, 92] }, tableWidth: 150 });
-  doc.setFontSize(7); doc.text((reliabilityOf(m.paramsUsed).provisional ? 'ESTIMATION PROVISOIRE : règles de paie de l\'agence non vérifiées. ' : '') + 'Estimation personnelle — seul le bulletin de paie fait foi.', 12, doc.lastAutoTable.finalY + 6);
+  doc.setFontSize(7); doc.text((reliabilityOf(m.paramsUsed).provisional ? 'ESTIMATION PROVISOIRE : règles de paie de l\'agence non vérifiées. ' : '') + 'Estimation indicative sans valeur contractuelle : ce n\'est pas une promesse de salaire, un écart avec la paie réelle est possible. Seuls le bulletin de paie et le contrat de mission font foi.', 12, doc.lastAutoTable.finalY + 6);
   await download(exportFileName(m, name, 'pdf'), doc.output('blob'));
 }
 async function exportXls() {
@@ -2456,6 +2461,7 @@ async function exportXls() {
   const { m, name, notes } = exportData();
   const aoa = buildReleveSheet(m, name, notes);
   if (reliabilityOf(m.paramsUsed).provisional) aoa.push([], ['ESTIMATION PROVISOIRE : règles de paie de l\'agence non vérifiées.']);
+  aoa.push([], [AVERTISSEMENT]);
   const wb = XLSX.utils.book_new(); const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [18, 6, 7, 7, 9, 12, 13, 13, 40].map((w) => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, 'Relevé');
   await download(exportFileName(m, name, 'xlsx'), new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
