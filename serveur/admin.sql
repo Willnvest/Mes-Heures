@@ -3,7 +3,31 @@
 -- Supabase → SQL Editor → coller TOUT ce fichier → Run.
 -- Additive : ne supprime ni ne modifie aucune donnée ni aucun identifiant existant.
 -- Peut être relancé sans risque. Retour arrière : serveur/admin-retour-arriere.sql
+-- TOUT LE SCRIPT EST UNE SEULE TRANSACTION : à la moindre erreur (ou si une vérification échoue),
+-- rien n'est appliqué et la base reste exactement comme avant.
 -- ============================================================================
+begin;
+
+-- Vérifications préalables : on s'arrête AVANT toute modification si la base n'est pas celle attendue.
+do $$
+declare inconnues text;
+begin
+  if to_regclass('public.user_data') is null then
+    raise exception 'ARRÊT : table public.user_data introuvable. Ce n''est pas la base de MES HEURES. Rien n''a été modifié.';
+  end if;
+  if (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'user_data'
+      and (column_name, data_type) in (('user_id', 'uuid'), ('state', 'jsonb'), ('updated_at', 'timestamp with time zone'))) <> 3 then
+    raise exception 'ARRÊT : la table user_data n''a pas la structure attendue (user_id, state, updated_at). Rien n''a été modifié.';
+  end if;
+  if to_regclass('auth.users') is null or to_regclass('auth.mfa_factors') is null then
+    raise exception 'ARRÊT : tables de connexion Supabase introuvables. Rien n''a été modifié.';
+  end if;
+  select string_agg(tablename, ', ') into inconnues from pg_tables where schemaname = 'public' and tablename not in
+    ('user_data', 'sauvegarde_user_data_20261208', 'admins', 'app_config', 'admin_log', 'user_registry', 'stats_comptes_supprimes', 'activity_days', 'link_visits', 'share_events');
+  if inconnues is not null then
+    raise exception 'ARRÊT : la base contient des tables non prévues (%). Envoyez ce message avant d''aller plus loin. Rien n''a été modifié.', inconnues;
+  end if;
+end $$;
 
 -- 0. Sauvegarde des données des utilisateurs avant la migration (inaccessible depuis l'application).
 create table if not exists public.sauvegarde_user_data_20261208 as select * from public.user_data;
@@ -442,6 +466,13 @@ grant execute on function public.track_link_visit(text, text) to anon, authentic
 -- ============================================================================
 -- ⚠ Remplacez VOTRE_EMAIL ci-dessous par l'adresse e-mail de VOTRE compte Mes heures (en gardant les apostrophes).
 insert into public.admins (user_id) select id from auth.users where lower(email) = lower(trim('VOTRE_EMAIL')) on conflict do nothing;
+do $$ begin
+  if not exists (select 1 from public.admins) then
+    raise exception 'ARRÊT : aucun compte ne correspond à l''e-mail indiqué (VOTRE_EMAIL remplacé ?). TOUT est annulé, rien n''a été modifié.';
+  end if;
+end $$;
+
+commit;
 
 -- Vérification : doit afficher votre e-mail et le nombre de comptes dans le registre.
 select (select string_agg(u.email, ', ') from public.admins a join auth.users u on u.id = a.user_id) as administrateurs,
