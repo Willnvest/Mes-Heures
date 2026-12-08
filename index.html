@@ -81,7 +81,11 @@ body.selmode #main{padding-bottom:230px}
 .sheet.menu{max-height:88vh;overflow:auto}.sheet .card{margin:0}
 fieldset.scope{border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:0;display:flex;flex-direction:column;gap:8px}fieldset.scope legend{font-weight:800;padding:0 6px}
 .diff select{margin-top:6px;width:100%}
-.diff{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;color:var(--ink);font-size:15px;max-height:40vh;overflow:auto}.diff small{color:var(--org);font-weight:700}
+.money{position:relative}.eye{position:absolute;top:-6px;right:-4px;width:44px;height:44px;border-radius:50%;border:0;background:rgb(255 255 255/.12);color:inherit;display:grid;place-items:center;cursor:pointer;padding:0}
+.eye svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.eye[aria-pressed=true]{background:var(--orgbg);color:var(--org)}
+.card.total,.card:has(>.eye){position:relative}.card.total .eye,.card .eye{top:10px;right:10px;background:var(--line)}.band .money .eye{top:-48px;right:0}
+.masked{letter-spacing:2px}svg.inl{width:18px;height:18px;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:2}
+margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;color:var(--ink);font-size:15px;max-height:40vh;overflow:auto}.diff small{color:var(--org);font-weight:700}
 .fx{display:flex;gap:8px;align-items:center}.fx input{flex:1}.fx .x{flex:none}
 .sheet .warnt{margin:0}
 .cal{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:10px 6px 12px}
@@ -1641,7 +1645,19 @@ async function download(name, blob) {
 }
 
 /* ====================== Données ====================== */
-const S = { view: 'mois', ym: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 }, draft: null, edit: null, week: mondayOf(today()) };
+/* Mode confidentialité des salaires : un seul état partagé par tous les écrans. Uniquement de l'AFFICHAGE :
+   aucun calcul, aucune donnée, aucun export n'est modifié. Préférence gardée sur ce téléphone seulement. */
+const PRIV = { k: 'mes-heures:montants', get pref() { try { return localStorage.getItem(this.k + ':demarrage') || 'masque'; } catch (e) { return 'masque'; } } };
+const MASK = '•••••••';
+function startHidden() { try { return PRIV.pref === 'masque' ? true : localStorage.getItem(PRIV.k + ':etat') !== 'visible'; } catch (e) { return true; } }
+/** Montant pour l'écran : masqué si le mode confidentialité est actif. (Les exports utilisent euros() directement.) */
+const M = (c) => (S.hide ? `<span class="masked" aria-label="montant masqué">${MASK}</span>` : euros(c));
+const maskText = (t) => (S.hide ? String(t).replace(/[−-]?\s?\d[\d\s  ]*,\d{2}\s?€/g, `${MASK} €`) : t);
+const EYE_OPEN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7c2 0 3.8.7 5.2 1.6M22 12s-3.6 7-10 7c-2 0-3.8-.7-5.2-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M3 3l18 18"/></svg>';
+const eyeBtn = () => `<button class="eye" data-a="eye" aria-pressed="${S.hide}" aria-label="${S.hide ? 'Afficher les montants' : 'Masquer les montants'}" title="${S.hide ? 'Afficher les montants' : 'Masquer les montants'}">${S.hide ? EYE_OFF : EYE_OPEN}</button>`;
+const S = { view: 'mois', ym: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 }, draft: null, edit: null, week: mondayOf(today()), hide: true };
+S.hide = startHidden();
 const D = () => store.data;
 const versions = () => D().params;
 const current = () => resolveParams(versions(), today());
@@ -1811,7 +1827,7 @@ V.mois = () => {
   const head = `<header class="band">
     <div class="mnav"><button class="arrow" data-a="prev" aria-label="Mois précédent">‹</button><span>${esc(monthLabel(S.ym.y, S.ym.m))}</span><button class="arrow" data-a="next" aria-label="Mois suivant">›</button></div>
     <div class="hours"><b>${H(t.paidMin)}</b><span>travaillées · ${t.workedDays} jour${t.workedDays > 1 ? 's' : ''}</span></div>
-    <div class="money"><div><span>Brut ${prov ? 'provisoire' : 'estimé'}</span><b>${euros(m.pay.grossCents)}</b></div><div><span>Net ${prov ? 'provisoire' : 'estimé'}</span><b>${euros(m.pay.netBeforeTaxCents)}</b></div></div>
+    <div class="money"><div><span>Brut ${prov ? 'provisoire' : 'estimé'}</span><b>${M(m.pay.grossCents)}</b></div><div><span>Net ${prov ? 'provisoire' : 'estimé'}</span><b>${M(m.pay.netBeforeTaxCents)}</b></div>${eyeBtn()}</div>
     ${prov ? '<p class="prov">Règles de paie de votre agence non vérifiées : montants provisoires (voir Mon salaire).</p>' : ''}
   </header>`;
   const actions = `<button class="btn soft" data-a="coller">Coller mon planning (remplit le calendrier)</button>`;
@@ -1881,33 +1897,33 @@ V.salaire = () => {
   const ecart = slip != null ? slip - p.netAfterTaxCents : null;
   const rel = reliabilityOf(prm);
   const notSubject = new Set((prm.indemnities || []).filter((i) => !i.subjectToContributions).map((i) => `IND_${i.id}`));
-  const lineHtml = (l) => `<div class="ln"><div><b>${esc(l.label.replace(/^IFM.*/, 'Prime de fin de mission (IFM)').replace(/^ICCP.*/, 'Congés payés (ICCP)'))}</b><small>${esc(explain[l.code] || (l.code.startsWith('IND_') ? 'Prime ou indemnité de votre contrat.' : ''))}${l.base ? ` · ${esc(l.base)}` : ''}</small></div><b>${euros(l.amountCents)}</b></div>`;
+  const lineHtml = (l) => `<div class="ln"><div><b>${esc(l.label.replace(/^IFM.*/, 'Prime de fin de mission (IFM)').replace(/^ICCP.*/, 'Congés payés (ICCP)'))}</b><small>${esc(explain[l.code] || (l.code.startsWith('IND_') ? 'Prime ou indemnité de votre contrat.' : ''))}${l.base ? ` · ${esc(maskText(l.base))}` : ''}</small></div><b>${M(l.amountCents)}</b></div>`;
   return `<div class="mnav plain"><button class="arrow" data-a="prev">‹</button><span>${esc(monthLabel(S.ym.y, S.ym.m))}</span><button class="arrow" data-a="next">›</button></div>
   ${rel.provisional ? `<section class="card attn"><h3>⚠ Montants provisoires</h3><p class="small">Les règles de paie ${esc(deN(rel.ag.name))} ne sont pas encore vérifiées sur un bulletin. Ne vous fiez pas à ces montants pour l'instant. Le nombre d'heures, lui, dépend surtout de vos horaires saisis.</p><button class="btn soft" data-go="reglages">Voir les règles utilisées</button></section>` : ''}
   ${!rel.provisional && rel.custom ? '<p class="small center">Calcul fait avec des réglages que vous avez modifiés.</p>' : ''}
-  <p class="small center">Calculé avec : ${esc(rel.ag.name)} (${esc(rel.label.toLowerCase())}) · ${euros(prm.hourlyRateCents)} / h${(D().history || []).length ? ` · dernier changement de réglages le ${esc(new Date(D().history.at(-1).at).toLocaleDateString('fr-FR'))} (voir Réglages → Historique)` : ''}</p>
-  <section class="card total"><span>Salaire brut ${rel.provisional ? 'provisoire' : 'estimé'}</span><b>${euros(p.grossCents)}</b><span>Net estimé, avant impôt</span><b class="green">${euros(p.netBeforeTaxCents)}</b>
+  <p class="small center">Calculé avec : ${esc(rel.ag.name)} (${esc(rel.label.toLowerCase())}) · ${M(prm.hourlyRateCents)} / h${(D().history || []).length ? ` · dernier changement de réglages le ${esc(new Date(D().history.at(-1).at).toLocaleDateString('fr-FR'))} (voir Réglages → Historique)` : ''}</p>
+  <section class="card total">${eyeBtn()}<span>Salaire brut ${rel.provisional ? 'provisoire' : 'estimé'}</span><b>${M(p.grossCents)}</b><span>Net estimé, avant impôt</span><b class="green">${M(p.netBeforeTaxCents)}</b>
     <p class="small">Estimation indicative, sans valeur contractuelle : ce n'est pas une promesse de salaire et un écart avec votre paie réelle est possible. Seul votre bulletin de paie fait foi.</p>
     <details><summary class="small">Lire l'avertissement complet</summary><p class="small">${esc(AVERTISSEMENT)}</p></details></section>
   ${D().interim ? (() => { const ifm = Math.round(p.grossCents * prm.interim.ifmPct / 100); const iccp = Math.round((p.grossCents + ifm) * prm.interim.iccpPct / 100);
     return `<section class="card"><h3>À percevoir en fin de mission</h3><p class="small">Ces primes ne figurent pas sur le bulletin du mois : l'agence les verse à la fin de la mission. Montants acquis ce mois-ci (bruts, estimés) :</p>
-    <div class="ln"><div><b>Prime de fin de mission (IFM)</b><small>${fr(prm.interim.ifmPct)}&nbsp;% du brut du mois</small></div><b>${euros(ifm)}</b></div>
-    <div class="ln"><div><b>Congés payés (ICCP)</b><small>${fr(prm.interim.iccpPct)}&nbsp;% du brut + IFM</small></div><b>${euros(iccp)}</b></div>
-    <div class="ln sum"><b>Total brut à venir</b><b>${euros(ifm + iccp)}</b></div></section>`; })() : ''}
+    <div class="ln"><div><b>Prime de fin de mission (IFM)</b><small>${fr(prm.interim.ifmPct)}&nbsp;% du brut du mois</small></div><b>${M(ifm)}</b></div>
+    <div class="ln"><div><b>Congés payés (ICCP)</b><small>${fr(prm.interim.iccpPct)}&nbsp;% du brut + IFM</small></div><b>${M(iccp)}</b></div>
+    <div class="ln sum"><b>Total brut à venir</b><b>${M(ifm + iccp)}</b></div></section>`; })() : ''}
   <section class="card"><h3>D'où vient ce montant</h3>
     ${p.lines.filter((l) => !notSubject.has(l.code)).map(lineHtml).join('') || '<p class="small">Aucune heure ce mois-ci.</p>'}
-    <div class="ln sum"><b>Total brut</b><b>${euros(p.grossCents)}</b></div>
-    <div class="ln"><div><b>Cotisations sociales</b><small>Retenues sur le brut, estimées à ${fr(prm.net.contributionsPct)}&nbsp;%.</small></div><b>− ${euros(p.contributionsCents)}</b></div>
+    <div class="ln sum"><b>Total brut</b><b>${M(p.grossCents)}</b></div>
+    <div class="ln"><div><b>Cotisations sociales</b><small>Retenues sur le brut, estimées à ${fr(prm.net.contributionsPct)}&nbsp;%.</small></div><b>− ${M(p.contributionsCents)}</b></div>
     ${p.lines.filter((l) => notSubject.has(l.code)).map(lineHtml).join('')}
-    <div class="ln sum"><b>Net estimé</b><b class="green">${euros(p.netBeforeTaxCents)}</b></div>
-    ${p.withholdingCents ? `<div class="ln"><div><b>Impôt à la source</b><small>${fr(prm.net.withholdingTaxPct)}&nbsp;%</small></div><b>− ${euros(p.withholdingCents)}</b></div><div class="ln sum"><b>Net après impôt</b><b>${euros(p.netAfterTaxCents)}</b></div>` : ''}
+    <div class="ln sum"><b>Net estimé</b><b class="green">${M(p.netBeforeTaxCents)}</b></div>
+    ${p.withholdingCents ? `<div class="ln"><div><b>Impôt à la source</b><small>${fr(prm.net.withholdingTaxPct)}&nbsp;%</small></div><b>− ${M(p.withholdingCents)}</b></div><div class="ln sum"><b>Net après impôt</b><b>${M(p.netAfterTaxCents)}</b></div>` : ''}
   </section>
-  <form class="card" id="f-slip"><h3>Comparer avec ce que j'ai reçu</h3>
+  ${S.hide ? '<section class="card"><h3>Comparer avec ce que j\'ai reçu</h3><p class="small">Montants masqués : touchez l\'œil pour comparer avec votre paie.</p></section>' : `<form class="card" id="f-slip"><h3>Comparer avec ce que j'ai reçu</h3>
     <p class="small">Quand vous recevez votre paie, entrez le montant versé : vous verrez tout de suite s'il y a un écart.</p>
     <div class="unit"><input name="paid" inputmode="decimal" placeholder="Montant reçu" value="${slip != null ? fr((slip / 100).toFixed(2)) : ''}"><span>€</span></div>
     <button class="btn soft">Comparer</button>
-    ${ecart != null ? `<p class="${Math.abs(ecart) <= Math.max(100, p.netAfterTaxCents * 0.01) ? 'ok' : 'warn'}">${Math.abs(ecart) <= Math.max(100, p.netAfterTaxCents * 0.01) ? '✓ Pas d\'écart notable avec l\'estimation.' : `Écart de ${euros(ecart)} avec l'estimation. Vérifiez vos heures et votre bulletin.`}</p>` : ''}
-  </form>
+    ${ecart != null ? `<p class="${Math.abs(ecart) <= Math.max(100, p.netAfterTaxCents * 0.01) ? 'ok' : 'warn'}">${Math.abs(ecart) <= Math.max(100, p.netAfterTaxCents * 0.01) ? '✓ Pas d\'écart notable avec l\'estimation.' : `Écart de ${M(ecart)} avec l'estimation. Vérifiez vos heures et votre bulletin.`}</p>` : ''}
+  </form>`}
   <section class="card"><h3>Garder une trace</h3><p class="small">Le relevé reprend chaque journée, les totaux et le détail du salaire, pour comparer avec le relevé de l'agence.</p>
     <div class="two"><button class="btn soft" data-a="pdf">Relevé PDF</button><button class="btn soft" data-a="xlsx">Tableau Excel</button></div></section>`;
 };
@@ -1952,7 +1968,7 @@ V.reglages = () => {
   ${lock ? '' : '<p class="small">Les changements s\'appliquent à partir du mois en cours : les mois précédents gardent leurs anciens calculs.</p><button class="btn big">Enregistrer</button><button type="button" class="btn line" data-a="relock">Annuler sans enregistrer</button>'}</form>
   <section class="card"><h3>Primes et indemnités</h3>
     <p class="small">Primes prévues par votre contrat de mission (panier, transport, salissure…). N'ajoutez que celles qui figurent sur votre bulletin.</p>
-    ${inds.length ? inds.map((i) => `<div class="ln"><div><b>${esc(i.label)}</b><small>${euros(i.amountCents)} ${PER[i.per]} · ${i.subjectToContributions ? 'soumise à cotisations' : 'non soumise à cotisations'}${i.inIndemnityBase ? ' · comptée dans IFM et congés payés' : ''}</small></div>${lock ? '' : `<button class="x" data-a="rmind" data-id="${esc(i.id)}" aria-label="Retirer ${esc(i.label)}">✕</button>`}</div>`).join('') : '<p class="small">Aucune prime enregistrée.</p>'}
+    ${inds.length ? inds.map((i) => `<div class="ln"><div><b>${esc(i.label)}</b><small>${M(i.amountCents)} ${PER[i.per]} · ${i.subjectToContributions ? 'soumise à cotisations' : 'non soumise à cotisations'}${i.inIndemnityBase ? ' · comptée dans IFM et congés payés' : ''}</small></div>${lock ? '' : `<button class="x" data-a="rmind" data-id="${esc(i.id)}" aria-label="Retirer ${esc(i.label)}">✕</button>`}</div>`).join('') : '<p class="small">Aucune prime enregistrée.</p>'}
     ${lock ? '<p class="small">Pour en ajouter ou en retirer : « Modifier ces réglages » plus haut.</p>' : `<form id="f-ind" class="card" style="padding:0;border:0">
       <label>Nom de la prime<input name="label" maxlength="40" placeholder="ex. Prime de panier" required></label>
       <div class="two"><label>Montant<div class="unit"><input name="amount" inputmode="decimal" placeholder="0,00" required><span>€</span></div></label>
@@ -1960,9 +1976,11 @@ V.reglages = () => {
       <label class="check"><input type="checkbox" name="subject" checked> Soumise à cotisations<span class="hint">Décochez pour une indemnité non soumise (ex. certains remboursements de frais) : elle s'ajoute au net.</span></label>
       <label class="check"><input type="checkbox" name="inbase"> Comptée dans l'IFM et les congés payés</label>
       <button class="btn soft">Ajouter cette prime</button></form>`}</section>
-  <section class="card"><h3>Historique des modifications</h3>${hist.length ? `<details><summary class="small">Voir les ${Math.min(30, hist.length)} dernières modifications</summary>${hist.slice(-30).reverse().map((e) => `<div class="ln"><div><b>${esc(e.what)}</b><small>${esc(new Date(e.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}${e.changes?.length ? ' · ' + esc(e.changes.join(' · ')) : ''}</small></div></div>`).join('')}</details>` : '<p class="small">Aucune modification pour l\'instant.</p>'}
+  <section class="card"><h3>Historique des modifications</h3>${hist.length ? `<details><summary class="small">Voir les ${Math.min(30, hist.length)} dernières modifications</summary>${hist.slice(-30).reverse().map((e) => `<div class="ln"><div><b>${esc(e.what)}</b><small>${esc(new Date(e.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}${e.changes?.length ? ' · ' + esc(maskText(e.changes.join(' · '))) : ''}</small></div></div>`).join('')}</details>` : '<p class="small">Aucune modification pour l\'instant.</p>'}
     <p class="small">Chaque changement vaut à partir de sa date : les mois précédents gardent leurs calculs.</p></section>
   ${u ? `<section class="card"><h3>Annuler ma dernière modification</h3><p class="small">${esc(u.what)} le ${esc(new Date(u.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}. Vous pouvez revenir aux réglages d'avant.</p><button class="btn soft" data-a="undo">Revenir comme avant</button></section>` : ''}
+  <section class="card"><h3>Masquer mes montants</h3><p class="small">L'œil ${EYE_OFF.replace('<svg', '<svg class="inl"')} à côté du salaire masque tous les montants (salaire, primes, taux, historique) ; vos heures restent visibles. Les calculs et les exports ne changent pas.</p>
+    <label>À l'ouverture de l'application<select id="privpref"><option value="masque" ${PRIV.pref === 'masque' ? 'selected' : ''}>Toujours masquer les montants (recommandé)</option><option value="dernier" ${PRIV.pref === 'dernier' ? 'selected' : ''}>Garder mon dernier choix</option></select></label></section>
   <button class="btn line" data-go="confidentialite">Confidentialité et données personnelles</button>
   <section class="card"><h3>Partager l'application</h3><p class="small">Envoyez ce lien à un collègue : il installe l'application et démarre avec un calendrier vide.</p>
     <p><b>${esc(APP_URL)}</b></p><button class="btn soft" data-a="share">Partager le lien</button></section>`;
@@ -1986,15 +2004,15 @@ V.profil = () => {
   return `${info}
   <section class="card"><h3>Mon agence</h3>
     <label>Agence d'intérim<select id="agency-sel">${agencyOptions(D().agency || 'autre')}</select></label>
-    <p>${badge(rel)}</p><p class="small">Un changement d'agence vaut à partir de ce mois-ci : les mois précédents gardent leurs calculs.</p>
+    <p>${badge(rel)}</p><p class="small">En changeant d'agence, vos heures sont conservées et vos estimations sont recalculées avec les règles de la nouvelle agence.</p>
     <button class="btn soft" data-a="changeagency">Changer d'agence</button></section>
   <form class="card" id="f-rate"><h3>Mon taux horaire</h3><p class="small">Il figure sur votre contrat de mission ou votre bulletin. Nouvelle mission avec un autre taux ? Indiquez la date de début.</p>
-    <label>Taux horaire brut<div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label>
-    <fieldset class="scope"><legend>Appliquer à</legend>
+    ${S.hide ? `${row('Taux horaire brut', M(p.hourlyRateCents))}<p class="small">Montants masqués : touchez l'œil pour voir et changer votre taux.</p>${eyeBtn()}` : `<label>Taux horaire brut<div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label>`}
+    <fieldset class="scope" ${S.hide ? 'hidden' : ''}><legend>Appliquer à</legend>
       <label class="check"><input type="radio" name="rscope" value="all" checked> Tous mes mois<span class="hint">Pour corriger un taux mal saisi : tout est recalculé.</span></label>
       <label class="check"><input type="radio" name="rscope" value="from"> À partir du :<span class="hint">Nouvelle mission avec un autre taux : les jours d'avant gardent l'ancien.</span></label>
       <input type="date" name="from" value="${monthStart()}" aria-label="Date de début du nouveau taux"></fieldset>
-    <button class="btn soft">Changer mon taux</button></form>
+    ${S.hide ? '' : '<button class="btn soft">Changer mon taux</button>'}</form>
   <section class="card"><h3>Mon compte</h3>${row('E-mail', esc(store.user?.email || '—'))}<p class="small" id="syncstate"></p><p class="small" id="srvstate"></p>
     <button class="btn line" data-a="srvtest">Tester la connexion au serveur</button>
     <p class="small">Après une réinstallation ou sur un autre téléphone, connectez-vous avec le même e-mail : tout votre historique revient.</p>
@@ -2417,6 +2435,13 @@ document.addEventListener('click', (ev) => {
     clearf: () => { const i = b.closest('.fx').querySelector('input'); i.value = ''; i.focus(); },
     resync: async () => { store.err = ''; syncBadge(); await store.push(); if (store.err) toast('Toujours impossible : envoyez-moi une capture du détail.', true); else toast('Enregistré dans votre compte.'); },
     acc: () => { S.acc = ds.v || null; render(); },
+    eye: () => {
+      S.hide = !S.hide;
+      try { localStorage.setItem(PRIV.k + ':etat', S.hide ? 'masque' : 'visible'); } catch (e) {}
+      render();
+      let first = false; try { first = S.hide && !localStorage.getItem(PRIV.k + ':vu'); if (S.hide) localStorage.setItem(PRIV.k + ':vu', '1'); } catch (e) {}
+      toast(S.hide ? (first ? 'Vos montants salariaux sont désormais masqués.' : 'Montants masqués.') : 'Montants affichés.');
+    },
     srvtest: async () => { toast('Test en cours…'); await store.pull(); if (store.status === 'ok' && store.data?.dirty) await store.push(); syncBadge(); toast(store.status === 'ok' ? 'Le serveur répond : tout fonctionne.' : serverLine(), store.status !== 'ok'); },
     backup: async () => {
       D().lastBackup = Date.now(); save();
@@ -2599,6 +2624,7 @@ document.addEventListener('submit', async (ev) => {
 });
 
 document.addEventListener('change', (ev) => {
+  if (ev.target.id === 'privpref') { try { localStorage.setItem(PRIV.k + ':demarrage', ev.target.value); localStorage.setItem(PRIV.k + ':etat', S.hide ? 'masque' : 'visible'); } catch (e) {} toast(ev.target.value === 'masque' ? 'Les montants seront masqués à chaque ouverture.' : 'Votre dernier choix sera gardé.'); return; }
   const el = ev.target; const card = el.closest('[data-k]');
   if (card && S.draft) {
     const it = S.draft.find((i) => i.key === card.dataset.k); const f = el.dataset.f;
@@ -2760,6 +2786,7 @@ function migrate() {
   const recovering = /type=recovery/.test(location.hash);
   await store.init(); migrate();
   initNav();
+  try { if (S.hide && !localStorage.getItem(PRIV.k + ':vu')) { localStorage.setItem(PRIV.k + ':vu', '1'); setTimeout(() => toast('Vos montants salariaux sont masqués. Touchez l\'œil pour les afficher.'), 600); } } catch (e) {}
   S.view = recovering ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); syncBadge();
   if (store.user && store.data?.dirty) store.push(); })();
 }

@@ -7,6 +7,9 @@ Les données restent sur le téléphone. L'application se met à jour automatiqu
 
 
 ## Journal des versions
+- **8 décembre 2026 (2)** : mode confidentialité des salaires. Un œil masque ou affiche tous les montants
+  (tableau de bord, Mon salaire, primes, taux, historique) ; les heures restent visibles ; masqué par défaut à
+  l'ouverture (réglable dans Réglages) ; préférence gardée sur le téléphone uniquement ; calculs et exports inchangés.
 - **8 décembre 2026** : Adecco et Manpower reprennent provisoirement le comptage des heures et les majorations d'Accesud
   (statut « Provisoire » par groupe de règles) ; recalcul de tous les mois après un changement d'agence ou de réglages
   (choix « tous mes mois » ou « à partir de… ») ; touche et geste Retour (historique réel, question avant de quitter,
