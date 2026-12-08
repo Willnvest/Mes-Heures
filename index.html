@@ -71,6 +71,16 @@ input[type=checkbox]{width:24px;height:24px;min-height:0;accent-color:var(--blue
 .badge{display:inline-block;padding:5px 12px;border-radius:99px;font-weight:800;font-size:13.5px}.badge.ok{background:color-mix(in srgb,var(--green) 18%,transparent);color:var(--green)}.badge.warn{background:var(--orgbg);color:var(--org)}.badge.bad{background:color-mix(in srgb,var(--red) 15%,transparent);color:var(--red)}
 .band .prov{margin:0;font-size:13.5px;font-weight:700;color:#FFD39A;text-align:center}
 ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px}
+.cell{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+.cell.sel{background:var(--acc,#4A9DE8)!important;border-color:var(--acc,#4A9DE8)!important;color:#fff}.cell.sel .num,.cell.sel b,.cell.sel em{color:#fff!important}
+.cell.src{outline:3px dashed var(--org);outline-offset:-3px}
+.selbar{position:fixed;left:8px;right:8px;bottom:calc(74px + env(safe-area-inset-bottom));z-index:6;max-width:600px;margin:0 auto;background:var(--card);border:2px solid var(--org);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:8px;box-shadow:0 8px 30px rgb(0 0 0/.35)}
+.selbar p{margin:0;font-size:14.5px}.selbar .cnt{font-weight:800;font-size:16px}.selbar .btn{min-height:44px;padding:8px 10px;font-size:15px}
+body.selmode #main{padding-bottom:230px}
+#toast.act{pointer-events:auto;display:flex;align-items:center;justify-content:space-between;gap:12px}#toast.act button{font:inherit;font-weight:800;border:0;border-radius:10px;padding:8px 14px;background:var(--bg);color:var(--ink);cursor:pointer}
+.sheet.menu{max-height:88vh;overflow:auto}.sheet .card{margin:0}
+fieldset.scope{border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:0;display:flex;flex-direction:column;gap:8px}fieldset.scope legend{font-weight:800;padding:0 6px}
+.diff select{margin-top:6px;width:100%}
 .diff{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;color:var(--ink);font-size:15px;max-height:40vh;overflow:auto}.diff small{color:var(--org);font-weight:700}
 .fx{display:flex;gap:8px;align-items:center}.fx input{flex:1}.fx .x{flex:none}
 .sheet .warnt{margin:0}
@@ -1477,7 +1487,7 @@ const store = {
       if (!mine) this.data = null; // données d'un autre compte : on ne les montre pas
       return;
     }
-    this.status = 'ok';
+    this.status = 'ok'; this.lastOk = Date.now();
     if (row && row.state) {
       const remoteTime = Date.parse(row.updated_at) || 0;
       if (mine && local.dirty && (local.updatedAt || 0) > remoteTime) { this.data = local; this.data.owner = this.user.id; await this.push(); return; }
@@ -1506,7 +1516,7 @@ const store = {
       const { error, status } = await sb.from('user_data').upsert({ user_id: this.user.id, state, updated_at: new Date(this.data.updatedAt || Date.now()).toISOString() });
       if (error) { error.status = error.status || status; throw error; }
       if (this.data && (this.data.updatedAt || 0) <= (state.updatedAt || 0)) { this.data.dirty = false; this.writeLocal(); }
-      this.status = 'ok'; this.err = '';
+      this.status = 'ok'; this.err = ''; this.lastOk = Date.now();
     } catch (e) { this.status = 'offline'; this.err = serverError(e, e?.status); }
     this.pushing = false;
     if (this.again) { this.again = false; await this.push(); }
@@ -1528,7 +1538,15 @@ const store = {
   },
   dropPending() { try { localStorage.removeItem(LS + ':attente:' + this.user.id); } catch (e) {} },
 };
+function serverLine() {
+  if (!store.user) return '';
+  if (store.status === 'ok') return `Serveur : en ligne ✓${store.lastOk ? ` · dernier échange à ${new Date(store.lastOk).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : ''}`;
+  if (!navigator.onLine) return 'Serveur : pas de réseau sur ce téléphone';
+  if (/pause/i.test(store.err || '')) return 'Serveur : EN PAUSE. Prévenez le responsable de l\'application (procédure : Supabase → Resume project).';
+  return store.err ? 'Serveur : ne répond pas pour le moment' : 'Serveur : vérification…';
+}
 function syncBadge() {
+  const sv = document.getElementById('srvstate'); if (sv) sv.textContent = serverLine();
   const el = document.getElementById('syncstate'); if (!el) return;
   if (!store.user) { el.textContent = ''; return; }
   if (!store.data?.dirty) { el.innerHTML = '<span class="ok">Enregistré dans votre compte ✓</span>'; return; }
@@ -1594,11 +1612,27 @@ function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.classNa
 function ask(title, text, ok, danger, o = {}) {
   return new Promise((res) => {
     const m = $('#modal');
-    m.innerHTML = `<div class="sheet"><h3>${esc(title)}</h3><p>${esc(text)}</p>${o.html || ''}${o.word ? `<label>Pour confirmer, écrivez ${o.word}<input id="askword" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>` : ''}<div class="two"><button class="btn line" data-r="0">Annuler</button><button class="btn ${danger ? 'red' : ''}" data-r="1" ${o.word ? 'disabled' : ''}>${esc(ok)}</button></div></div>`;
-    m.className = 'show';
+    m.innerHTML = `<div class="sheet"><h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}${o.html || ''}${o.word ? `<label>Pour confirmer, écrivez ${o.word}<input id="askword" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>` : ''}<div class="two"><button class="btn line" data-r="0">${esc(o.cancel || 'Annuler')}</button><button class="btn ${danger ? 'red' : ''}" data-r="1" ${o.word ? 'disabled' : ''}>${esc(ok)}</button></div></div>`;
+    m.className = 'show'; MODAL.cancel = () => { m.className = ''; MODAL.cancel = null; res(false); };
     const w = $('#askword'); if (w) w.oninput = () => { m.querySelector('[data-r="1"]').disabled = w.value.trim().toUpperCase() !== o.word; };
-    m.onclick = (e) => { const r = e.target.closest('[data-r]'); if (!r && e.target !== m) return; if (r?.disabled) return; m.className = ''; res(r?.dataset.r === '1'); };
+    m.onclick = (e) => { const r = e.target.closest('[data-r]'); if (!r && e.target !== m) return; if (r?.disabled) return; m.className = ''; MODAL.cancel = null; res(r?.dataset.r === '1'); };
   });
+}
+const MODAL = { cancel: null };
+/** Menu ou choix à plusieurs boutons. items : [valeur, libellé, classe?]. Renvoie la valeur choisie, ou null (Fermer / Retour). */
+function choose(title, text, items, o = {}) {
+  return new Promise((res) => {
+    const m = $('#modal');
+    m.innerHTML = `<div class="sheet menu"><h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}${o.html || ''}${items.map(([v, l, c]) => `<button class="btn ${c || 'soft'}" data-r="${esc(v)}">${esc(l)}</button>`).join('')}<button class="btn line" data-r="">${esc(o.cancel || 'Fermer')}</button></div>`;
+    m.className = 'show'; MODAL.cancel = () => { m.className = ''; MODAL.cancel = null; res(null); };
+    m.onclick = (e) => { const r = e.target.closest('[data-r]'); if (!r && e.target !== m) return; m.className = ''; MODAL.cancel = null; res(r?.dataset.r || null); };
+  });
+}
+/** Message avec bouton « Annuler » pendant 8 secondes (protection contre les suppressions accidentelles). */
+function toastUndo(msg, undo) {
+  const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span><button type="button">Annuler</button>`; t.className = 'show act';
+  t.querySelector('button').onclick = () => { clearTimeout(toastT); t.className = ''; undo(); };
+  clearTimeout(toastT); toastT = setTimeout(() => (t.className = ''), 8000);
 }
 async function download(name, blob) {
   try { const dl = await claude.use('downloads'); if (dl) { await dl.save({ filename: name, data: blob }); return; } } catch (e) { if (e?.code) return; }
@@ -1622,6 +1656,12 @@ function keepUndo(what, changes = []) {
 }
 /** Nouvelle version des réglages, valable à partir du mois en cours (les mois passés gardent leurs calculs). */
 const monthStart = () => today().slice(0, 8) + '01';
+/** Choix de la portée d'un changement : tous les mois (correction, tout est recalculé) ou à partir d'une date. */
+const scopeHtml = (fromLabel = 'À partir de ce mois-ci seulement') => `<fieldset class="scope"><legend>Appliquer à</legend>
+  <label class="check"><input type="radio" name="scope" value="all" checked> Tous mes mois<span class="hint">Corrige aussi les mois passés : tous vos montants sont recalculés à partir de vos heures.</span></label>
+  <label class="check"><input type="radio" name="scope" value="from"> ${fromLabel}<span class="hint">Les mois passés gardent leurs calculs.</span></label></fieldset>`;
+const readScope = () => document.querySelector('#modal input[name=scope]:checked')?.value || 'all';
+const scopeText = (sc, from) => (sc === 'all' ? 'appliqué à tous les mois' : `à partir du ${formatDateFR(from || monthStart())}`);
 function addVersion(p, from = monthStart()) {
   p.validFrom = from; D().params = versions().filter((v) => v.validFrom !== from).concat(p);
 }
@@ -1630,16 +1670,23 @@ function agencyRef() { const k = current().agency || D().agency; const ag = AGEN
 const STACK = { max: 'une seule majoration (la nuit l\'emporte)', priority: 'une seule majoration (la nuit l\'emporte)', nightCumulative: 'la nuit s\'ajoute au dimanche / férié', additive: 'toutes s\'additionnent' };
 const pc = (v) => `${fr(v)} %`;
 const SETTINGS = [
-  ['Dimanche', (p) => p.premiums.sundayPct, pc, true], ['Jour férié', (p) => p.premiums.holidayPct, pc, true], ['Nuit', (p) => p.premiums.nightPct, pc, true], ['Samedi', (p) => p.premiums.saturdayPct ?? 100, pc, true],
-  ['Plusieurs majorations', (p) => (p.premiums.stacking === 'priority' ? 'max' : p.premiums.stacking), (v) => STACK[v] || v, true],
-  ['Heures de nuit', (p) => `${p.night.start} à ${p.night.end}`, (v) => v.replace(/:/g, 'h'), true],
-  ['Pauses', (p) => !!p.breaksPaid, (v) => (v ? 'payées' : 'déduites'), true],
-  ['Début compté à l\'heure pleine', (p) => !!p.startRoundUpToHour, (v) => (v ? 'oui' : 'non'), true],
-  ['Heures sup', (p) => !!p.overtime.enabled, (v) => (v ? 'comptées' : 'non comptées'), true],
-  ['Heures sup à partir de', (p) => p.overtime.weeklyThresholdHours, (v) => `${fr(v)} h/sem.`, true],
-  ['Heures sup, 1re tranche', (p) => p.overtime.tranches[0]?.ratePct, pc, true], ['Heures sup, 2e tranche', (p) => p.overtime.tranches[1]?.ratePct, pc, true],
-  ['Taux IFM', (p) => p.interim.ifmPct, pc, true], ['Taux congés payés', (p) => p.interim.iccpPct, pc, true],
-  ['Cotisations sociales', (p) => p.net.contributionsPct, pc, true], ['Impôt à la source', (p) => p.net.withholdingTaxPct, pc, false],
+  ['Dimanche', (p) => p.premiums.sundayPct, pc, true, (v, p) => { v.premiums.sundayPct = p.premiums.sundayPct; }],
+  ['Jour férié', (p) => p.premiums.holidayPct, pc, true, (v, p) => { v.premiums.holidayPct = p.premiums.holidayPct; }],
+  ['Nuit', (p) => p.premiums.nightPct, pc, true, (v, p) => { v.premiums.nightPct = p.premiums.nightPct; }],
+  ['Samedi', (p) => p.premiums.saturdayPct ?? 100, pc, true, (v, p) => { v.premiums.saturdayPct = p.premiums.saturdayPct; }],
+  ['Plusieurs majorations', (p) => (p.premiums.stacking === 'priority' ? 'max' : p.premiums.stacking), (v) => STACK[v] || v, true, (v, p) => { v.premiums.stacking = p.premiums.stacking; v.premiums.priority = [...p.premiums.priority]; }],
+  ['Heures de nuit', (p) => `${p.night.start} à ${p.night.end}`, (v) => v.replace(/:/g, 'h'), true, (v, p) => { v.night = { ...p.night }; }],
+  ['Pauses', (p) => !!p.breaksPaid, (v) => (v ? 'payées' : 'déduites'), true, (v, p) => { v.breaksPaid = p.breaksPaid; }],
+  ['Début compté à l\'heure pleine', (p) => !!p.startRoundUpToHour, (v) => (v ? 'oui' : 'non'), true, (v, p) => { v.startRoundUpToHour = p.startRoundUpToHour; }],
+  ['Heures sup', (p) => !!p.overtime.enabled, (v) => (v ? 'comptées' : 'non comptées'), true, (v, p) => { v.overtime.enabled = p.overtime.enabled; }],
+  ['Heures sup à partir de', (p) => p.overtime.weeklyThresholdHours, (v) => `${fr(v)} h/sem.`, true, (v, p) => { v.overtime.weeklyThresholdHours = p.overtime.weeklyThresholdHours; }],
+  ['Heures sup, 1re tranche', (p) => p.overtime.tranches[0]?.ratePct, pc, true, (v, p) => { v.overtime.tranches = clone(p.overtime.tranches); }],
+  ['Heures sup, 2e tranche', (p) => p.overtime.tranches[1]?.ratePct, pc, true, (v, p) => { v.overtime.tranches = clone(p.overtime.tranches); }],
+  ['Taux IFM', (p) => p.interim.ifmPct, pc, true, (v, p) => { v.interim.ifmPct = p.interim.ifmPct; }],
+  ['Taux congés payés', (p) => p.interim.iccpPct, pc, true, (v, p) => { v.interim.iccpPct = p.interim.iccpPct; }],
+  ['Cotisations sociales', (p) => p.net.contributionsPct, pc, true, (v, p) => { v.net.contributionsPct = p.net.contributionsPct; }],
+  ['Impôt à la source', (p) => p.net.withholdingTaxPct, pc, false, (v, p) => { v.net.withholdingTaxPct = p.net.withholdingTaxPct; }],
+
 ];
 
 /* ====================== Écrans ====================== */
@@ -1648,53 +1695,68 @@ const V = {};
 /* ====================== Agences d'intérim (réglages prédéfinis) ====================== */
 // Pour ajouter une agence : une entrée ici. Les personnes qui ont choisi cette agence et n'ont pas
 // modifié leurs réglages reçoivent automatiquement la nouvelle version (champ « version »).
-// Chaque agence a un profil de règles DÉCLARATIF (pas de code) et un statut de validation.
-// Pour ajouter des règles confirmées par un bulletin : remplir « rules », « sources », passer le statut
-// et augmenter « version ». Les salariés qui n'ont pas modifié leurs réglages reçoivent la mise à jour.
-// Ne JAMAIS remplir les règles d'une agence sans justificatif (bulletin + relevé du même mois).
-// Statuts : non_renseigne → a_verifier → verifie (contrôlé sur documents) → valide (contrôlé sur plusieurs mois).
+// Chaque agence a un profil de règles DÉCLARATIF (pas de code) et un statut de validation par groupe de règles.
+// Pour intégrer des règles confirmées par un bulletin + un relevé du même mois : remplir « rules », « sources »,
+// les statuts de « groups », et augmenter « version ». Les salariés qui n'ont pas modifié leurs réglages
+// reçoivent automatiquement les nouvelles règles, et tous leurs mois sont recalculés.
+// Statuts : non_renseigne · provisoire · a_verifier · verifie (contrôlé sur justificatifs) · valide (plusieurs mois).
+/** Comptage des heures et majorations d'Accesud (vérifiés sur le bulletin et le relevé d'octobre 2026). */
+const ACCESUD_COUNTING = {
+  night: { start: '22:00', end: '05:00' },
+  premiums: { nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 150, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] },
+  overtime: { enabled: false },
+  breaksPaid: false, startRoundUpToHour: true,
+};
+/** Valeurs de paie PROVISOIRES quand aucun justificatif n'existe : IFM et congés payés au minimum légal (10 %,
+ *  art. L1251-32 et L1251-19), cotisations à 22 % (ordre de grandeur, pas une règle). Rien n'est repris d'Accesud ici. */
+const PROVISIONAL_PAY = { interim: { ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 }, net: { contributionsPct: 22 } };
+const RULE_GROUPS = [
+  ['comptage', 'Comptage des heures (pauses, début à l\'heure pleine)'], ['majorations', 'Majorations (nuit, dimanche, férié, samedi)'],
+  ['heuresSup', 'Heures supplémentaires'], ['interim', 'IFM et congés payés'], ['cotisations', 'Cotisations salariales'],
+];
+const provisionalAgency = (name) => ({
+  name, version: 1, status: 'provisoire', sources: [], // en attente : bulletin de paie + relevé d'heures du même mois
+  groups: { comptage: 'provisoire', majorations: 'provisoire', heuresSup: 'provisoire', interim: 'provisoire', cotisations: 'provisoire' },
+  why: { comptage: 'repris d\'Accesud en attendant les justificatifs', majorations: 'repris d\'Accesud en attendant les justificatifs', heuresSup: 'repris d\'Accesud en attendant les justificatifs', interim: 'minimum légal (10 %) en attendant un bulletin', cotisations: 'ordre de grandeur (22 %) en attendant un bulletin' },
+  rules: { ...clone(ACCESUD_COUNTING), ...clone(PROVISIONAL_PAY) },
+});
 const AGENCIES = {
   accesud: {
     name: 'Accesud', version: 1, status: 'verifie',
     sources: ['bulletin de paie d\'octobre 2026', 'relevé mensuel d\'heures Accesud d\'octobre 2026'],
-    rules: {
-      night: { start: '22:00', end: '05:00' },
-      premiums: { nightPct: 200, sundayPct: 200, holidayPct: 200, saturdayPct: 150, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] },
-      overtime: { enabled: false },
-      breaksPaid: false, startRoundUpToHour: true,
-      interim: { ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 },
-      net: { contributionsPct: 17.9 },
-    },
+    groups: { comptage: 'verifie', majorations: 'verifie', heuresSup: 'verifie', interim: 'a_verifier', cotisations: 'verifie' },
+    why: { interim: 'taux de 10 % pas encore vu sur un bulletin de fin de mission' },
+    rules: { ...clone(ACCESUD_COUNTING), interim: { ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 }, net: { contributionsPct: 17.9 } },
   },
-  adecco: { name: 'Adecco', version: 0, status: 'non_renseigne', sources: [], rules: null }, // en attente : bulletin + relevé d'un collègue
-  manpower: { name: 'Manpower', version: 0, status: 'non_renseigne', sources: [], rules: null }, // aucun document pour l'instant
-  autre: { name: 'Autre agence', version: 0, status: 'non_renseigne', sources: [], rules: null },
+  adecco: provisionalAgency('Adecco'),     // en attente : relevé détaillé + bulletin d'un collègue
+  manpower: provisionalAgency('Manpower'), // aucun document pour l'instant
+  autre: { name: 'Autre agence', version: 0, status: 'non_renseigne', sources: [], groups: {}, why: {}, rules: null },
 };
-/** Paramètres PROVISOIRES d'une agence sans règles vérifiées : uniquement des minimums prévus par le Code du travail,
- *  aucune majoration de nuit, dimanche ou férié (elles dépendent de l'agence et de l'entreprise : à régler d'après le bulletin).
- *  Heures sup +25 % de la 36e à la 43e heure, +50 % au-delà (art. L3121-36) ; IFM et congés payés 10 % (art. L1251-32 et L1251-19) ;
- *  plage de nuit 21h-6h (art. L3122-2). Les cotisations (22 %) sont un ordre de grandeur, pas une règle. */
+/** Agence « autre » sans aucune règle connue : uniquement des minimums du Code du travail, aucune majoration de nuit,
+ *  dimanche ou férié. Heures sup +25 % de la 36e à la 43e heure, +50 % au-delà (L3121-36) ; nuit 21h-6h (L3122-2). */
 const PROVISIONAL = {
   night: { start: '21:00', end: '06:00' },
   premiums: { nightPct: 100, sundayPct: 100, holidayPct: 100, saturdayPct: 100, stacking: 'max', priority: ['night', 'holiday', 'sunday', 'saturday'] },
   overtime: { enabled: true, weeklyThresholdHours: 35, tranches: [{ upToHours: 43, ratePct: 125 }, { upToHours: null, ratePct: 150 }], stacking: 'additive' },
-  breaksPaid: false, startRoundUpToHour: false,
-  interim: { ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 },
-  net: { contributionsPct: 22 },
+  breaksPaid: false, startRoundUpToHour: false, ...clone(PROVISIONAL_PAY),
 };
 const STATUS = {
-  non_renseigne: ['Règles non renseignées', 'bad', 'Aucune règle de paie de cette agence n\'a encore été vérifiée sur un bulletin. L\'application utilise des paramètres provisoires : minimums légaux seulement (heures sup +25 % / +50 % au-delà de 35 h, IFM et congés payés 10 %), sans majoration de nuit, dimanche ou férié. Les montants sont provisoires : réglez les majorations d\'après votre bulletin, ou transmettez un bulletin et un relevé pour que les règles soient ajoutées.'],
-  a_verifier: ['Règles à vérifier', 'warn', 'Des règles ont été saisies mais pas encore confirmées par un bulletin. Les montants sont provisoires.'],
-  verifie: ['Vérifiées sur documents', 'ok', 'Règles contrôlées sur des documents réels. Une vérification sur un deuxième mois reste prévue.'],
-  valide: ['Règles validées', 'ok', 'Règles contrôlées sur plusieurs bulletins.'],
+  non_renseigne: ['Non renseigné', 'bad', () => 'Aucune règle de paie de cette agence n\'est connue. L\'application utilise des paramètres provisoires : minimums légaux seulement (heures sup +25 % / +50 % au-delà de 35 h, IFM et congés payés 10 %), sans majoration de nuit, dimanche ou férié. Les montants sont provisoires : réglez les majorations d\'après votre bulletin.'],
+  provisoire: ['Provisoire', 'warn', (ag) => `Les règles propres à ${ag.name} ne sont pas encore vérifiées. En attendant le relevé d'heures et le bulletin, le comptage des heures et les majorations reprennent ceux d'Accesud ; l'IFM, les congés payés et les cotisations sont des valeurs provisoires. Les montants sont donc provisoires.`],
+  a_verifier: ['À vérifier', 'warn', () => 'Des règles ont été saisies mais pas encore confirmées par un bulletin. Les montants sont provisoires.'],
+  verifie: ['Vérifié sur justificatifs', 'ok', () => 'Règles contrôlées sur des documents réels. Une vérification sur un deuxième mois reste prévue.'],
+  valide: ['Validé', 'ok', () => 'Règles contrôlées sur plusieurs bulletins.'],
 };
 /** Fiabilité des règles d'une version de réglages. */
 function reliabilityOf(p) {
   const key = p.agency || D()?.agency || 'autre'; const ag = AGENCIES[key] || AGENCIES.autre;
   const st = ag.rules ? ag.status : 'non_renseigne';
-  return { key, ag, st, label: STATUS[st][0], cls: STATUS[st][1], text: STATUS[st][2], provisional: st === 'non_renseigne' || st === 'a_verifier', custom: !!p.custom };
+  return { key, ag, st, label: STATUS[st][0], cls: STATUS[st][1], text: STATUS[st][2](ag), provisional: ['non_renseigne', 'provisoire', 'a_verifier'].includes(st), custom: !!p.custom };
 }
 const badge = (r) => `<span class="badge ${r.cls}">${esc(r.label)}</span>`;
+const stBadge = (st) => `<span class="badge ${STATUS[st][1]}">${esc(STATUS[st][0])}</span>`;
+/** Statut de chaque groupe de règles d'une agence (affiché dans Réglages). */
+const groupList = (ag) => RULE_GROUPS.map(([k, l]) => { const st = ag.rules ? (ag.groups[k] || 'non_renseigne') : 'non_renseigne'; return `<div class="ln"><div><b>${esc(l)}</b>${ag.why?.[k] ? `<small>${esc(ag.why[k])}</small>` : ''}</div>${stBadge(st)}</div>`; }).join('');
 /** Applique les règles d'une agence à une version de réglages (taux horaire, primes et impôt à la source conservés). */
 function applyRules(p, key) {
   const ag = AGENCIES[key] || AGENCIES.autre; const R = clone(ag.rules || PROVISIONAL);
@@ -1706,7 +1768,7 @@ function applyRules(p, key) {
 }
 /** Première installation : règles de l'agence sur l'unique version. */
 function applyAgency(d) { for (const p of d.params) applyRules(p, d.agency || 'autre'); }
-const agencyOptions = (sel) => Object.entries(AGENCIES).map(([k, a]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${a.name}${a.rules ? '' : ' (règles non vérifiées)'}</option>`).join('');
+const agencyOptions = (sel) => Object.entries(AGENCIES).map(([k, a]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${a.name}${a.status === 'provisoire' ? ' (règles provisoires)' : a.rules ? '' : ' (règles non renseignées)'}</option>`).join('');
 
 V.compte = () => {
   const signup = S.authMode === 'signup';
@@ -1768,17 +1830,18 @@ V.mois = () => {
     const mins = list.reduce((x, y) => x + y.paidMin, 0);
     const out = d < first || d > last;
     const wd = weekdayOf(d);
-    const cls = ['cell', out && 'out', d === now && 'today', mins && 'work', (wd === 0 || hol.has(dayNumber(d))) && 'red'].filter(Boolean).join(' ');
+    const cls = ['cell', out && 'out', d === now && 'today', mins && 'work', (wd === 0 || hol.has(dayNumber(d))) && 'red', S.sel?.dates.includes(d) && 'sel', S.sel?.src === d && 'src', S.sel?.srcs?.includes(d) && 'src'].filter(Boolean).join(' ');
     const dots = [list.some((x) => x.nightMin) && '<i class="dot n" title="nuit"></i>', list.some((x) => x.sundayMin || x.holidayMin) && '<i class="dot s" title="dimanche ou férié"></i>', list.some((x) => x.overtimeMin) && '<i class="dot o" title="heures sup"></i>'].filter(Boolean).join('');
-    const label = `${dayLong(d)}${mins ? ', ' + H(mins) : ', aucune heure'}`;
-    cells += `<button class="${cls}" data-a="pickday" data-date="${d}" aria-label="${esc(label)}"><span class="num">${+d.slice(8, 10)}</span>${mins ? `<b>${H(mins).replace('h00', 'h')}</b>` : '<em>+</em>'}${dots ? `<span class="dots">${dots}</span>` : ''}</button>`;
+    const label = `${dayLong(d)}${mins ? ', ' + H(mins) : ', aucune heure'}${S.sel?.dates.includes(d) ? ', sélectionné' : ''}`;
+    cells += `<button class="${cls}" data-a="pickday" data-date="${d}" aria-label="${esc(label)}" ${S.sel ? `aria-pressed="${S.sel.dates.includes(d)}"` : ''}><span class="num">${+d.slice(8, 10)}</span>${mins ? `<b>${H(mins).replace('h00', 'h')}</b>` : '<em>+</em>'}${dots ? `<span class="dots">${dots}</span>` : ''}</button>`;
   }
   const cal = `<section class="cal">
     <div class="dow">${['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((x) => `<span>${x}</span>`).join('')}</div>
     <div class="grid7">${cells}</div>
     <div class="legend"><span><i class="dot n"></i>nuit</span><span><i class="dot s"></i>dimanche / férié</span><span><i class="dot o"></i>heures sup</span></div>
   </section>
-  <p class="small center">Touchez un jour pour y mettre vos heures.</p>`;
+  ${S.sel ? selBar() : `<p class="small center">Touchez un jour pour y mettre vos heures. Appui long sur un jour : afficher, copier, supprimer…</p>
+  <button class="btn line" data-a="selstart">☑ Sélectionner plusieurs jours (copier, supprimer)</button>`}`;
   const weeks = m.weeks.length ? `<section class="card"><h3>Heures par semaine</h3>${current().overtime.enabled ? '<p class="small">Heures sup au-delà de 35 h : +25 % de la 36e à la 43e heure, +50 % à partir de la 44e.</p>' : (current().premiums.saturdayPct ?? 100) > 100 ? `<p class="small">Comme sur votre bulletin, les heures du samedi sont payées à ${current().premiums.saturdayPct} %.</p>` : ''}${m.weeks.map((w) => {
     const e = addDays(w.weekStart, 6); const [t1 = 0, t2 = 0] = w.overtimeByTranche;
     const det = w.overtimeMin ? `<small class="warnt">dont ${t1 ? `${H(t1)} à +25 %` : ''}${t1 && t2 ? ' et ' : ''}${t2 ? `${H(t2)} à +50 %` : ''}</small>` : '';
@@ -1820,8 +1883,9 @@ V.salaire = () => {
   const notSubject = new Set((prm.indemnities || []).filter((i) => !i.subjectToContributions).map((i) => `IND_${i.id}`));
   const lineHtml = (l) => `<div class="ln"><div><b>${esc(l.label.replace(/^IFM.*/, 'Prime de fin de mission (IFM)').replace(/^ICCP.*/, 'Congés payés (ICCP)'))}</b><small>${esc(explain[l.code] || (l.code.startsWith('IND_') ? 'Prime ou indemnité de votre contrat.' : ''))}${l.base ? ` · ${esc(l.base)}` : ''}</small></div><b>${euros(l.amountCents)}</b></div>`;
   return `<div class="mnav plain"><button class="arrow" data-a="prev">‹</button><span>${esc(monthLabel(S.ym.y, S.ym.m))}</span><button class="arrow" data-a="next">›</button></div>
-  ${rel.provisional ? `<section class="card attn"><h3>⚠ Montants provisoires</h3><p class="small">Les règles de paie de ${esc(rel.ag.name)} ne sont pas encore vérifiées sur un bulletin. Ne vous fiez pas à ces montants pour l'instant. Le nombre d'heures, lui, dépend surtout de vos horaires saisis.</p><button class="btn soft" data-go="reglages">Voir les règles utilisées</button></section>` : ''}
+  ${rel.provisional ? `<section class="card attn"><h3>⚠ Montants provisoires</h3><p class="small">Les règles de paie ${esc(deN(rel.ag.name))} ne sont pas encore vérifiées sur un bulletin. Ne vous fiez pas à ces montants pour l'instant. Le nombre d'heures, lui, dépend surtout de vos horaires saisis.</p><button class="btn soft" data-go="reglages">Voir les règles utilisées</button></section>` : ''}
   ${!rel.provisional && rel.custom ? '<p class="small center">Calcul fait avec des réglages que vous avez modifiés.</p>' : ''}
+  <p class="small center">Calculé avec : ${esc(rel.ag.name)} (${esc(rel.label.toLowerCase())}) · ${euros(prm.hourlyRateCents)} / h${(D().history || []).length ? ` · dernier changement de réglages le ${esc(new Date(D().history.at(-1).at).toLocaleDateString('fr-FR'))} (voir Réglages → Historique)` : ''}</p>
   <section class="card total"><span>Salaire brut ${rel.provisional ? 'provisoire' : 'estimé'}</span><b>${euros(p.grossCents)}</b><span>Net estimé, avant impôt</span><b class="green">${euros(p.netBeforeTaxCents)}</b>
     <p class="small">Estimation indicative, sans valeur contractuelle : ce n'est pas une promesse de salaire et un écart avec votre paie réelle est possible. Seul votre bulletin de paie fait foi.</p>
     <details><summary class="small">Lire l'avertissement complet</summary><p class="small">${esc(AVERTISSEMENT)}</p></details></section>
@@ -1857,7 +1921,8 @@ V.reglages = () => {
   const PER = { paidHour: 'par heure payée', workedDay: 'par jour travaillé', month: 'par mois' };
   return `<section class="card"><h3>Règles de paie : ${esc(ag.name)}</h3><p>${badge(rel)}</p>
     <p class="small">${esc(rel.text)}</p>
-    ${ag.sources.length ? `<p class="small">Contrôlées sur : ${esc(ag.sources.join(' et '))}.</p>` : ''}
+    ${groupList(ag)}
+    ${ag.sources.length ? `<p class="small">Contrôlées sur : ${esc(ag.sources.join(' et '))}.</p>` : `<p class="small">Justificatifs reçus : aucun pour l'instant.</p>`}
     ${rel.custom ? '<p class="warnt">Vous avez modifié ces réglages vous-même : ils ne suivent plus les règles de l\'agence.</p>' : ''}
     <button class="btn soft" data-a="applyagency">${ag.rules ? `Remettre les règles ${esc(ag.name)} d'origine` : 'Remettre les paramètres provisoires'}</button>
     <p class="small">Pour changer d'agence : onglet Profil.</p></section>
@@ -1925,9 +1990,13 @@ V.profil = () => {
     <button class="btn soft" data-a="changeagency">Changer d'agence</button></section>
   <form class="card" id="f-rate"><h3>Mon taux horaire</h3><p class="small">Il figure sur votre contrat de mission ou votre bulletin. Nouvelle mission avec un autre taux ? Indiquez la date de début.</p>
     <label>Taux horaire brut<div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label>
-    <label>À partir du<input type="date" name="from" value="${monthStart()}" min="${monthStart()}"></label>
+    <fieldset class="scope"><legend>Appliquer à</legend>
+      <label class="check"><input type="radio" name="rscope" value="all" checked> Tous mes mois<span class="hint">Pour corriger un taux mal saisi : tout est recalculé.</span></label>
+      <label class="check"><input type="radio" name="rscope" value="from"> À partir du :<span class="hint">Nouvelle mission avec un autre taux : les jours d'avant gardent l'ancien.</span></label>
+      <input type="date" name="from" value="${monthStart()}" aria-label="Date de début du nouveau taux"></fieldset>
     <button class="btn soft">Changer mon taux</button></form>
-  <section class="card"><h3>Mon compte</h3>${row('E-mail', esc(store.user?.email || '—'))}<p class="small" id="syncstate"></p>
+  <section class="card"><h3>Mon compte</h3>${row('E-mail', esc(store.user?.email || '—'))}<p class="small" id="syncstate"></p><p class="small" id="srvstate"></p>
+    <button class="btn line" data-a="srvtest">Tester la connexion au serveur</button>
     <p class="small">Après une réinstallation ou sur un autre téléphone, connectez-vous avec le même e-mail : tout votre historique revient.</p>
     ${acc}<button class="btn line" data-a="logout">Me déconnecter</button></section>
   <section class="card"><h3>Copie de secours</h3>
@@ -1975,7 +2044,8 @@ V.confidentialite = () => {
   ${sec('Qui peut voir vos informations', `<p><b>Vous seul</b>, une fois connecté. Le serveur vérifie à chaque demande que la ligne de données appartient bien au compte connecté : un collègue ne peut ni lire ni modifier vos données, même avec l'application.</p>
     <p>Le responsable de l'application, en tant qu'administrateur du serveur, a techniquement accès à la base. Il s'engage à ne pas la consulter, sauf à votre demande, par exemple pour vous aider à récupérer vos données.</p>`)}
   ${sec('Comment elles sont protégées', `<ul class="plain"><li>Connexion chiffrée (HTTPS) entre votre téléphone et le serveur.</li><li>Mot de passe de 8 caractères minimum, jamais stocké en clair.</li><li>Votre mot de passe actuel est demandé pour changer d'e-mail ou de mot de passe.</li><li>Chaque compte n'accède qu'à ses propres données (règles de sécurité du serveur).</li></ul>`)}
-  ${sec('Combien de temps', `<p>Vos données sont gardées <b>tant que votre compte existe</b>. Si vous supprimez votre compte, votre compte et toutes vos données en ligne sont effacés immédiatement, puis celles de ce téléphone.</p>
+  ${sec('Combien de temps', `<p>Vos données sont gardées <b>tant que votre compte existe</b>. Si vous supprimez votre compte, votre compte et vos données sont effacés de la base en ligne au moment de la suppression, puis de ce téléphone.</p>
+    <p class="small">Limites : l'hébergeur peut garder quelques jours des journaux techniques (par exemple l'adresse e-mail dans les journaux de connexion), selon sa propre politique. Une copie de secours que vous avez téléchargée, ou les données d'un autre téléphone resté hors connexion, ne peuvent pas être effacées à distance.</p>
     <p class="small">Le plan gratuit de l'hébergeur ne propose pas de sauvegardes téléchargeables par le responsable ; s'il existe des copies techniques chez l'hébergeur, elles relèvent de sa propre politique. Les « copies de secours » que vous téléchargez restent sur votre téléphone : vous seul pouvez les supprimer. Comptes inactifs : ${todo(PRIVACY.dureeInactifs, 'durée de conservation à décider par le responsable')}.</p>`)}
   ${sec('Vos droits', `<p>Vous pouvez à tout moment :</p><ul class="plain">
     <li><b>Consulter et corriger</b> vos informations : onglets Profil et Réglages.</li>
@@ -2057,8 +2127,121 @@ V.jour = () => {
     <label>${current().breaksPaid ? 'Pause <span class="opt">(payée, non déduite)</span>' : 'Pause non payée'}<span class="hint">En heures : 1, 1h30, 0,5…</span><div class="unit"><input name="pause" inputmode="decimal" value="${hoursText(e.pause)}" placeholder="0"><span>heure(s)</span></div></label>
     ${e.pause && !current().breaksPaid ? whenField('name="when"', e.when) + PAUSE_HELP : ''}
     <label><span>Note <span class="opt">(facultatif)</span></span><input name="note" value="${esc(e.note || '')}" placeholder="navire, quai…"></label></form>
-  ${prev}<button class="btn big" data-a="saveday">Enregistrer</button>${e.others ? `<p class="small center">Il y a ${e.others + 1} postes ce jour-là : celui-ci est le premier.</p>` : ''}${e.id ? '<button class="btn soft" data-a="addsame">Ajouter un 2e poste ce jour</button><button class="btn line danger" data-a="rest">Pas travaillé ce jour (repos)</button>' : ''}<button class="btn line" data-a="home">Annuler</button>`;
+  ${prev}<button class="btn big" data-a="saveday">Enregistrer</button>${e.others ? `<p class="small center">Il y a ${e.others + 1} postes ce jour-là : celui-ci est le premier.</p>` : ''}${e.id ? '<button class="btn soft" data-a="copyfrom">Copier cette journée vers d\'autres jours</button><button class="btn soft" data-a="addsame">Ajouter un 2e poste ce jour</button><button class="btn line danger" data-a="rest">Pas travaillé ce jour (repos)</button>' : ''}<button class="btn line" data-a="home">Annuler</button>`;
 };
+
+/* ====================== Calendrier : menu, sélection multiple, copie, suppression ====================== */
+const shiftsOn = (d) => D().shifts.filter((s) => s.date === d).sort((a, b) => a.start.localeCompare(b.start));
+const shiftText = (s) => { const p = pauseMin(s.breaks); return `${s.start.replace(':', 'h')} → ${s.end.replace(':', 'h')}${p ? ` (pause ${hoursText(p)})` : ''}`; };
+const dayTag = (d) => { const hol = holidaySet([+d.slice(0, 4)], current().holidays.enabled, current().holidays.extraDates).has(dayNumber(d)); return `${dayLong(d)}${hol ? ' (férié)' : ''}`; };
+/** « de Manpower » mais « d'Adecco », « d'Accesud ». */
+const deN = (name) => (/^[aeiouyéèh]/i.test(name) ? `d'${name}` : `de ${name}`);
+const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+function openDay() { S.editOrig = { ...S.edit, note: S.edit.note || '' }; go('jour'); }
+function restoreShifts(list) { const ids = new Set(D().shifts.map((s) => s.id)); D().shifts = D().shifts.concat(list.filter((s) => !ids.has(s.id))); save(); render(); toast('Annulé : journées rétablies.'); }
+function selBar() {
+  const q = S.sel; const n = q.dates.length;
+  if (q.mode === 'copy') return `<div class="selbar" role="region" aria-label="Copie de journée"><p><b>Copier ${esc(dayLong(q.src))}</b> (${esc(shiftsOn(q.src).map(shiftText).join(' + '))}). Touchez les jours où recopier ces horaires.</p><p class="cnt">${plural(n, 'jour choisi', 'jours choisis')}</p>
+    <div class="two"><button class="btn line" data-a="selquit">Annuler</button><button class="btn" data-a="selpaste" ${n ? '' : 'disabled'}>Copier sur ${plural(n, 'jour', 'jours')}</button></div></div>`;
+  if (q.mode === 'period') return `<div class="selbar" role="region" aria-label="Copie de plusieurs journées"><p><b>Copier ${plural(q.srcs.length, 'journée', 'journées')}</b> vers une autre période. Touchez le jour qui recevra ${esc(dayLong(q.srcs[0]))} : les suivants gardent le même écart.</p>
+    <button class="btn line" data-a="selquit">Annuler</button></div>`;
+  const withH = q.dates.filter((d) => shiftsOn(d).length).length;
+  return `<div class="selbar" role="region" aria-label="Sélection de journées"><p class="cnt">${n ? plural(n, 'journée sélectionnée', 'journées sélectionnées') : 'Touchez les jours à sélectionner'}</p>
+    <div class="two"><button class="btn red" data-a="seldel" ${withH ? '' : 'disabled'}>Supprimer</button><button class="btn" data-a="selcopy" ${withH ? '' : 'disabled'}>Copier vers…</button></div>
+    <div class="two"><button class="btn line" data-a="selnone" ${n ? '' : 'disabled'}>Tout désélectionner</button><button class="btn line" data-a="selquit">Quitter la sélection</button></div></div>`;
+}
+function selTap(d) {
+  const q = S.sel;
+  if (q.mode === 'period') {
+    const base = q.srcs[0]; const span = (x) => Math.round((Date.parse(x) - Date.parse(base)) / 864e5);
+    copyDays(q.srcs.map((src) => [src, addDays(d, span(src))])); return;
+  }
+  if (q.mode === 'copy' && d === q.src) { toast('C\'est la journée copiée : choisissez d\'autres jours.'); return; }
+  q.dates = q.dates.includes(d) ? q.dates.filter((x) => x !== d) : q.dates.concat(d);
+  render();
+}
+/** Copie les horaires (données saisies, jamais les montants) : chaque destination est recalculée selon SA date. */
+async function copyDays(pairs) {
+  const rows = pairs.map(([src, dst], i) => { const from = shiftsOn(src); const exist = shiftsOn(dst); return { i, src, dst, from, exist, kind: !from.length ? 'rest' : src === dst ? 'same' : exist.length ? 'conflict' : 'new' }; }).filter((r) => r.kind !== 'same');
+  const useful = rows.filter((r) => r.kind !== 'rest'); if (!useful.length) { toast('Rien à copier.'); return; }
+  const anyNote = useful.some((r) => r.from.some((s) => s.note));
+  const notesBox = anyNote ? '<label class="check"><input type="checkbox" id="cpnotes"> Copier aussi les notes (navire, quai…)</label>' : '';
+  let choice = {};
+  if (rows.length === 1 && rows[0].kind === 'conflict') {
+    const r = rows[0];
+    const v = await choose('Cette journée contient déjà des horaires', `Voulez-vous les remplacer par les horaires copiés ? ${dayTag(r.dst)} : ${r.exist.map(shiftText).join(' + ')} → ${r.from.map(shiftText).join(' + ')}`, [['replace', 'Remplacer la journée', 'red'], ['skip', 'Ignorer cette journée']], { html: notesBox, cancel: 'Annuler' });
+    if (!v || v === 'skip') { if (v === 'skip') { S.sel = null; render(); toast('Aucune journée copiée.'); } return; }
+    choice[r.i] = 'replace';
+  } else {
+    const list = rows.map((r) => r.kind === 'rest' ? `<li>${esc(dayTag(r.dst))} : jour de repos dans la source → <b>inchangé</b></li>`
+      : r.kind === 'new' ? `<li>${esc(dayTag(r.dst))} : vide → <b>${esc(r.from.map(shiftText).join(' + '))}</b></li>`
+      : `<li>${esc(dayTag(r.dst))} : <span class="warnt">contient déjà ${esc(r.exist.map(shiftText).join(' + '))}</span><select class="cfl" data-i="${r.i}" aria-label="Que faire pour ce jour"><option value="skip">Ignorer cette journée</option><option value="replace">Remplacer la journée</option></select></li>`).join('');
+    const nc = rows.filter((r) => r.kind === 'conflict').length;
+    const ok = await ask('Confirmer la copie ?', `Les heures, pauses et majorations seront calculées selon la date de chaque jour (dimanche, férié, nuit, heures sup).${nc ? ` ${plural(nc, 'jour contient', 'jours contiennent')} déjà des horaires : rien n'est remplacé sans votre choix.` : ''}`, 'Copier', false, { html: `<ul class="diff">${list}</ul>${notesBox}` });
+    if (!ok) return;
+    document.querySelectorAll('#modal select.cfl').forEach((el) => { choice[el.dataset.i] = el.value; });
+  }
+  const withNotes = !!document.querySelector('#modal #cpnotes')?.checked;
+  let added = [], removed = [];
+  for (const r of rows) {
+    if (r.kind === 'rest') continue;
+    if (r.kind === 'conflict') { if (choice[r.i] !== 'replace') continue; removed = removed.concat(r.exist); }
+    added = added.concat(r.from.map((s) => ({ id: uuid(), userId: 'me', date: r.dst, start: s.start, end: s.end, breaks: clone(s.breaks || []), note: withNotes ? s.note || null : null, source: 'copy' })));
+  }
+  if (!added.length) { S.sel = null; render(); toast('Aucune journée copiée.'); return; }
+  const gone = new Set(removed.map((s) => s.id));
+  D().shifts = D().shifts.filter((s) => !gone.has(s.id)).concat(added); // une seule sauvegarde pour toute l'opération
+  save(); S.sel = null; render();
+  const days = new Set(added.map((s) => s.date)).size;
+  toastUndo(`${plural(days, 'journée copiée', 'journées copiées')}.`, () => { const ids = new Set(added.map((s) => s.id)); D().shifts = D().shifts.filter((s) => !ids.has(s.id)).concat(removed); save(); render(); toast('Copie annulée.'); });
+}
+async function deleteDays(dates) {
+  const days = dates.filter((d) => shiftsOn(d).length).sort(); if (!days.length) return;
+  const list = D().shifts.filter((s) => days.includes(s.date)); const n = days.length;
+  const text = n === 1 ? `Vous allez supprimer la journée du ${dayLong(days[0]).toLowerCase()}. Cette opération supprimera les horaires enregistrés pour cette journée. Voulez-vous continuer ?`
+    : `Vous allez supprimer les ${n} journées sélectionnées. Cette opération supprimera les horaires enregistrés pour ces journées. Voulez-vous continuer ?`;
+  const html = `<ul class="diff">${days.map((d) => `<li>${esc(dayTag(d))} : ${esc(shiftsOn(d).map(shiftText).join(' + '))}</li>`).join('')}</ul>${list.some((s) => s.note) ? '<p class="warnt">Les notes de ces journées seront aussi supprimées.</p>' : ''}`;
+  if (!(await ask(n === 1 ? 'Supprimer la journée ?' : 'Supprimer les journées ?', text, 'Confirmer la suppression', true, { html }))) return;
+  const ids = new Set(list.map((s) => s.id));
+  D().shifts = D().shifts.filter((s) => !ids.has(s.id)); // seules les journées choisies, en une seule sauvegarde
+  save(); S.sel = null; render();
+  toastUndo(`${plural(n, 'journée supprimée', 'journées supprimées')}.`, () => restoreShifts(list));
+}
+async function dayMenu(d) {
+  const list = shiftsOn(d); const has = list.length > 0;
+  const v = await choose(dayTag(d), has ? list.map(shiftText).join(' + ') : 'Aucun horaire ce jour.', [
+    ['view', 'Afficher la journée'], ['edit', has ? 'Modifier les horaires' : 'Saisir les horaires'],
+    ...(has ? [['copy', 'Copier la journée']] : []), ['multi', 'Sélectionner plusieurs journées'], ...(has ? [['del', 'Supprimer la journée', 'line danger']] : [])]);
+  if (v === 'view') return showDay(d);
+  if (v === 'edit') { const s = list[0]; S.edit = s ? { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '', others: list.length - 1 } : { id: null, date: d, start: '', end: '', pause: 0, note: '' }; openDay(); }
+  if (v === 'copy') { S.sel = { mode: 'copy', src: d, dates: [] }; render(); toast('Touchez les jours où copier ces horaires.'); }
+  if (v === 'multi') { S.sel = { mode: 'select', dates: [d] }; render(); }
+  if (v === 'del') deleteDays([d]);
+}
+async function showDay(d) {
+  const list = shiftsOn(d);
+  const days = computeDays(list, { params: versions() });
+  const html = list.length ? list.map((s) => { const x = days.find((y) => y.shiftId === s.id) || {}; return `<div class="card" style="padding:12px"><b>${esc(shiftText(s))}</b>${row('Heures payées', H(x.paidMin || 0))}${x.nightMin ? row('dont nuit', H(x.nightMin)) : ''}${x.sundayMin ? row('dont dimanche', H(x.sundayMin)) : ''}${x.holidayMin ? row('dont jour férié', H(x.holidayMin)) : ''}${x.overtimeMin ? row('dont heures sup', H(x.overtimeMin)) : ''}${s.note ? `<p class="small">Note : ${esc(s.note)}</p>` : ''}</div>`; }).join('') : '<p class="small">Pas travaillé ce jour.</p>';
+  const v = await choose(dayTag(d), '', [['edit', list.length ? 'Modifier les horaires' : 'Saisir les horaires']], { html });
+  if (v === 'edit') { const s = list[0]; S.edit = s ? { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '', others: list.length - 1 } : { id: null, date: d, start: '', end: '', pause: 0, note: '' }; openDay(); }
+}
+// Appui long sur un jour (doigt immobile ~0,5 s) ; clic droit aussi. Le bouton « Sélectionner plusieurs jours » reste disponible sans appui long.
+let LP = null;
+document.addEventListener('pointerdown', (e) => {
+  const c = e.target.closest('.cell[data-date]'); if (!c || S.view !== 'mois' || S.sel) return;
+  LP = { x: e.clientX, y: e.clientY, date: c.dataset.date, fired: false };
+  LP.t = setTimeout(() => { if (!LP) return; LP.fired = true; navigator.vibrate?.(15); dayMenu(LP.date); }, 480);
+});
+document.addEventListener('pointermove', (e) => { if (LP && !LP.fired && Math.hypot(e.clientX - LP.x, e.clientY - LP.y) > 10) { clearTimeout(LP.t); LP = null; } });
+document.addEventListener('pointerup', () => { if (!LP) return; if (!LP.fired) { clearTimeout(LP.t); LP = null; return; } LP.suppress = true; setTimeout(() => { LP = null; }, 450); });
+document.addEventListener('pointercancel', () => { if (LP && !LP.fired) { clearTimeout(LP.t); LP = null; } });
+document.addEventListener('contextmenu', (e) => {
+  const c = e.target.closest('.cell[data-date]'); if (!c) return;
+  e.preventDefault(); if (LP?.fired || S.sel || S.view !== 'mois') return;
+  clearTimeout(LP?.t); LP = { fired: true, suppress: true }; setTimeout(() => { LP = null; }, 450); dayMenu(c.dataset.date);
+});
+// Le relâchement du doigt après l'appui long ne doit pas « cliquer » sous le menu.
+document.addEventListener('click', (e) => { if (LP?.fired && LP.suppress) { e.stopPropagation(); e.preventDefault(); LP = null; } }, true);
 
 /* ====================== Affichage ====================== */
 const TABS = [['mois', 'Mes heures', '<path d="M4 6h16M4 12h16M4 18h10"/>'], ['salaire', 'Mon salaire', '<path d="M12 3v18M16.5 7.5c-1-1.3-2.6-2-4.5-2-2.5 0-4.5 1.3-4.5 3.2 0 4.3 9 2.3 9 6.6 0 1.9-2 3.2-4.5 3.2-2 0-3.6-.8-4.5-2.1"/>'], ['profil', 'Profil', '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.4-4 4.4-6 8-6s6.6 2 8 6"/>'], ['reglages', 'Réglages', '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>']];
@@ -2066,15 +2249,67 @@ const TITLES = { coller: 'Coller mon planning', jour: 'Mes heures du jour', rele
 function render() {
   if (sb && !store.user && S.view !== 'newpass') S.view = 'compte';
   else if (S.view === 'compte' || (!D() && S.view !== 'newpass')) S.view = D() ? 'mois' : 'accueil';
+  if (NOHIST.has(S.view)) { NAV.stack = []; S.sel = null; } // écran de connexion : plus d'écran précédent
   $('#main').innerHTML = V[S.view]();
   const inTab = TABS.some(([k]) => k === S.view);
   $('#tabs').innerHTML = D() && inTab ? TABS.map(([k, l, ic]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${l}</button>`).join('') : '';
-  $('#top').innerHTML = TITLES[S.view] ? `<button class="back" ${S.view === 'confidentialite' ? 'data-go="reglages"' : 'data-a="home"'} aria-label="Retour">‹</button>${TITLES[S.view]}` : '';
+  $('#top').innerHTML = TITLES[S.view] ? `<button class="back" data-a="back" aria-label="Retour">‹</button>${TITLES[S.view]}` : '';
   $('#top').hidden = !TITLES[S.view];
-  document.body.dataset.view = S.view;
+  document.body.dataset.view = S.view; document.body.classList.toggle('selmode', !!(S.sel && S.view === 'mois'));
+  S.formDirty = false;
   syncBadge();
 }
-function go(v) { if (v !== S.view) { S.unlock = false; S.profEdit = false; S.acc = null; } S.view = v; window.scrollTo(0, 0); render(); }
+/* Navigation : chaque écran ouvert ajoute une entrée à l'historique du téléphone, pour que la touche ou le geste
+   Retour (Android) et le balayage arrière (iPhone, dans Safari) reviennent à l'écran précédent. */
+const NAV = { stack: [], ready: false, busy: false, exiting: false };
+const NOHIST = new Set(['compte', 'accueil', 'newpass']);
+function initNav() { try { history.replaceState({ mh: 0 }, ''); history.pushState({ mh: 1 }, ''); NAV.ready = true; } catch (e) {} }
+function go(v, how) {
+  if (v !== S.view) {
+    S.unlock = false; S.profEdit = false; S.acc = null;
+    if (NOHIST.has(v)) NAV.stack = [];
+    else if (!how && NAV.ready && !NOHIST.has(S.view)) {
+      if (history.state?.mh === 0) history.pushState({ mh: 1 }, '');
+      NAV.stack.push(S.view); if (NAV.stack.length > 60) NAV.stack.shift(); history.pushState({ mh: 2 }, '');
+    }
+  }
+  S.view = v; window.scrollTo(0, 0); render();
+}
+/** Retour à l'écran précédent (boutons ‹ et Annuler, après un enregistrement). */
+function back(fallback = 'mois') { if (NAV.ready && NAV.stack.length) history.back(); else go(fallback, 'replace'); }
+function leave(fallback = 'mois') { S.editOrig = null; S.formDirty = false; back(fallback); }
+/** Des informations saisies seraient-elles perdues en quittant cet écran ? */
+function isDirty() {
+  if (S.view === 'jour' && S.editOrig) {
+    const f = $('#f-day'); if (!f) return false;
+    const now = { date: f.date.value, start: f.start.value, end: f.end.value, pause: parseHours(f.pause.value) ?? -1, note: f.note.value.trim(), when: f.querySelector('[name=when]:checked')?.value || S.edit.when || null };
+    const o = S.editOrig; return ['date', 'start', 'end', 'pause', 'note', 'when'].some((k) => (now[k] || null) !== (o[k] || null) && !(k === 'when' && !now.pause));
+  }
+  if (S.view === 'coller') return !!(S.draft || $('#plan')?.value.trim());
+  return !!S.formDirty;
+}
+window.addEventListener('popstate', async () => {
+  if (NAV.exiting) return;
+  const again = () => history.pushState({ mh: 2 }, '');
+  if (NAV.busy) { again(); return; }
+  if (MODAL.cancel) { again(); MODAL.cancel(); return; }         // Retour ferme d'abord la fenêtre ouverte
+  if (S.sel && S.view === 'mois') { again(); S.sel = null; render(); return; } // puis quitte le mode sélection du calendrier
+  if (isDirty()) {                                               // ne perd pas une saisie sans prévenir
+    again(); NAV.busy = true;
+    const ok = await ask('Quitter sans enregistrer ?', 'Les informations que vous venez de saisir sur cette page ne seront pas enregistrées.', 'Quitter sans enregistrer', false, { cancel: 'Rester sur la page' });
+    NAV.busy = false; if (ok) leave(); return;
+  }
+  if (NAV.stack.length) { S.editOrig = null; go(NAV.stack.pop(), 'pop'); return; }
+  // Écran principal : on demande avant de quitter.
+  NAV.busy = true;
+  const quit = await ask('Voulez-vous quitter MES HEURES ?', '', 'Quitter', false, { cancel: 'Rester dans l\'application' });
+  NAV.busy = false;
+  if (!quit) { history.pushState({ mh: 1 }, ''); return; }
+  NAV.exiting = true; try { window.close(); } catch (e) {}
+  history.back();
+  setTimeout(() => { if (document.visibilityState === 'visible') { NAV.exiting = false; toast('Appuyez encore une fois sur Retour pour fermer l\'application.'); } }, 500);
+});
+document.addEventListener('input', (ev) => { if (ev.target.closest('#main form') && S.view !== 'jour') S.formDirty = true; });
 function readDay() { const f = $('#f-day'); if (!f) return; Object.assign(S.edit, { date: f.date.value, start: f.start.value, end: f.end.value, pause: parseHours(f.pause.value) ?? S.edit.pause, note: f.note.value, when: f.querySelector('[name=when]:checked')?.value || S.edit.when || null }); if (parseHours(f.pause.value) === null) toast('Pause : écrivez par exemple 1 ou 1h30.', true); }
 
 function exportData() {
@@ -2091,7 +2326,8 @@ document.addEventListener('click', (ev) => {
   const A = {
     prev: () => { const i = S.ym.y * 12 + S.ym.m - 2; S.ym = { y: Math.floor(i / 12), m: (i % 12) + 1 }; render(); },
     next: () => { const i = S.ym.y * 12 + S.ym.m; S.ym = { y: Math.floor(i / 12), m: (i % 12) + 1 }; render(); },
-    home: () => { S.draft = null; go('mois'); },
+    home: () => { S.draft = null; leave(); },
+    back: () => { if (isDirty()) { history.back(); return; } leave(); },
     coller: () => { S.draft = null; go('coller'); },
     wprev: () => { S.planText = $('#plan').value; S.week = addDays(S.week, -7); render(); },
     wnext: () => { S.planText = $('#plan').value; S.week = addDays(S.week, 7); render(); },
@@ -2114,34 +2350,54 @@ document.addEventListener('click', (ev) => {
       const first = work.map((i) => i.date).sort()[0];
       S.ym = { y: +first.slice(0, 4), m: +first.slice(5, 7) }; S.draft = null; S.planText = '';
       toast(`${work.length} journée${work.length > 1 ? 's' : ''} enregistrée${work.length > 1 ? 's' : ''}${replaced ? ` (${replaced} remplacée${replaced > 1 ? 's' : ''})` : ''}.`);
-      go('mois');
+      leave();
     },
     pickday: () => {
+      if (S.sel) { selTap(ds.date); return; }
       const list = D().shifts.filter((s) => s.date === ds.date);
       if (list.length) { const s = list[0]; S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '', others: list.length - 1 }; }
       else S.edit = { id: null, date: ds.date, start: '', end: '', pause: 0, note: '' };
-      go('jour');
+      openDay();
     },
-    addsame: () => { S.edit = { id: null, date: S.edit.date, start: '', end: '', pause: 0, note: '' }; render(); },
-    rest: async () => { if (!S.edit.id) { go('mois'); return; } if (!(await ask('Marquer ce jour en repos ?', 'Les horaires de ce jour seront supprimés.', 'Repos', true))) return; D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); toast('Jour passé en repos.'); go('mois'); },
+    addsame: () => { S.edit = { id: null, date: S.edit.date, start: '', end: '', pause: 0, note: '' }; S.editOrig = { ...S.edit, note: '' }; render(); },
+    copyfrom: () => { const d = S.edit.date; S.editOrig = null; S.sel = { mode: 'copy', src: d, dates: [] }; S.ym = { y: +d.slice(0, 4), m: +d.slice(5, 7) }; leave(); },
+    selstart: () => { S.sel = { mode: 'select', dates: [] }; render(); },
+    selnone: () => { S.sel.dates = []; render(); },
+    selquit: () => { S.sel = null; render(); },
+    seldel: () => deleteDays(S.sel.dates),
+    selcopy: () => {
+      const srcs = S.sel.dates.filter((d) => shiftsOn(d).length).sort();
+      if (srcs.length === 1) S.sel = { mode: 'copy', src: srcs[0], dates: [] };
+      else S.sel = { mode: 'period', srcs, dates: [] };
+      render();
+    },
+    selpaste: () => copyDays(S.sel.dates.slice().sort().map((d) => [S.sel.src, d])),
+    rest: async () => { if (!S.edit.id) { leave(); return; } if (!(await ask('Marquer ce jour en repos ?', 'Les horaires de ce jour seront supprimés.', 'Repos', true))) return; const gone = D().shifts.filter((s) => s.id === S.edit.id); D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); leave(); toastUndo('Jour passé en repos.', () => restoreShifts(gone)); },
     applyagency: async () => {
       const p0 = current(); const k = p0.agency || D().agency || 'autre'; const ag = AGENCIES[k] || AGENCIES.autre;
-      if (!(await ask(ag.rules ? `Remettre les règles ${ag.name} ?` : 'Remettre les paramètres provisoires ?', 'Majorations, heures sup, pauses et retenues reprennent les valeurs d\'origine à partir de ce mois-ci. Votre taux horaire, vos primes et votre impôt à la source sont conservés. Les mois précédents ne changent pas.', 'Remettre'))) return;
-      keepUndo(ag.rules ? `Règles ${ag.name} remises` : 'Paramètres provisoires remis'); const p = clone(p0); applyRules(p, k); addVersion(p);
+      if (!(await ask(ag.rules ? `Remettre les règles ${ag.name} ?` : 'Remettre les paramètres provisoires ?', 'Majorations, heures sup, pauses et retenues reprennent les valeurs d\'origine. Votre taux horaire, vos primes et votre impôt à la source sont conservés.', 'Remettre', false, { html: scopeHtml() }))) return;
+      const sc = readScope(); keepUndo(ag.rules ? `Règles ${ag.name} remises` : 'Paramètres provisoires remis', [scopeText(sc)]);
+      if (sc === 'all') for (const v of D().params) applyRules(v, k); else { const p = clone(p0); applyRules(p, k); addVersion(p); }
       S.unlock = false; save(); toast('Réglages d\'origine remis.'); render();
     },
     changeagency: async () => {
       const k = $('#agency-sel').value; const ag = AGENCIES[k]; const was = AGENCIES[D().agency] || AGENCIES.autre;
       if (k === D().agency) { toast(`${ag.name} est déjà votre agence.`); return; }
-      const text = `À partir de ce mois-ci, les règles de ${ag.name} remplacent celles de ${was.name}. Votre taux horaire et vos primes sont conservés ; les mois précédents gardent leurs calculs.` + (ag.rules ? '' : ` Attention : les règles de ${ag.name} ne sont pas encore vérifiées. Des paramètres provisoires seront utilisés et les montants seront marqués « provisoires ».`);
-      if (!(await ask(`Passer chez ${ag.name} ?`, text, 'Changer d\'agence'))) { render(); return; }
-      keepUndo(`Agence : ${was.name} → ${ag.name}`); const p = clone(current()); applyRules(p, k); addVersion(p); D().agency = k;
-      save(); toast(`Agence ${ag.name} enregistrée.`); render();
+      const extra = `${ag.status === 'provisoire' ? `<p class="warnt">Les règles ${esc(deN(ag.name))} sont provisoires : comptage des heures et majorations repris d'Accesud en attendant les justificatifs.</p>` : ag.rules ? '' : `<p class="warnt">Les règles ${esc(deN(ag.name))} ne sont pas connues : paramètres provisoires.</p>`}
+        <label class="check"><input type="checkbox" id="agfrom"> Je change vraiment d'agence à partir de ce mois-ci<span class="hint">Cochez seulement si vous avez travaillé chez ${esc(was.name)} avant : les mois passés garderont les règles ${esc(deN(was.name))}.</span></label>`;
+      if (!(await ask('Changer d\'agence d\'intérim ?', 'Vous allez changer votre agence d\'intérim. Vos heures déjà enregistrées seront conservées et vos estimations de salaire seront recalculées selon les paramètres de votre nouvelle agence. Voulez-vous continuer ?', 'Confirmer le changement', false, { html: extra }))) { render(); return; }
+      const onlyFrom = $('#agfrom')?.checked;
+      keepUndo(`Agence : ${was.name} → ${ag.name}`, [onlyFrom ? scopeText('from') : 'tous les mois recalculés', 'taux horaire, primes et impôt à la source conservés']);
+      if (onlyFrom) { const p = clone(current()); applyRules(p, k); addVersion(p); }
+      else for (const v of D().params) applyRules(v, k);
+      D().agency = k; save(); toast(`Agence ${ag.name} enregistrée : estimations recalculées.`); render();
     },
     rmind: async () => {
       const o = current(); const ind = (o.indemnities || []).find((i) => i.id === ds.id); if (!ind) return;
-      if (!(await ask('Retirer cette prime ?', `${ind.label} : elle ne sera plus comptée à partir de ce mois-ci. Les mois précédents ne changent pas.`, 'Retirer', true))) return;
-      keepUndo(`Prime retirée : ${ind.label}`); const p = clone(o); p.indemnities = p.indemnities.filter((i) => i.id !== ind.id); p.custom = true; addVersion(p);
+      if (!(await ask('Retirer cette prime ?', `${ind.label} ne sera plus comptée.`, 'Retirer', true, { html: scopeHtml() }))) return;
+      const sc = readScope(); keepUndo(`Prime retirée : ${ind.label}`, [scopeText(sc)]);
+      if (sc === 'all') for (const v of D().params) { v.indemnities = (v.indemnities || []).filter((i) => i.id !== ind.id && i.label !== ind.label); v.custom = true; }
+      else { const p = clone(o); p.indemnities = p.indemnities.filter((i) => i.id !== ind.id); p.custom = true; addVersion(p); }
       S.unlock = false; save(); toast('Prime retirée.'); render();
     },
     unlock: async () => {
@@ -2161,6 +2417,7 @@ document.addEventListener('click', (ev) => {
     clearf: () => { const i = b.closest('.fx').querySelector('input'); i.value = ''; i.focus(); },
     resync: async () => { store.err = ''; syncBadge(); await store.push(); if (store.err) toast('Toujours impossible : envoyez-moi une capture du détail.', true); else toast('Enregistré dans votre compte.'); },
     acc: () => { S.acc = ds.v || null; render(); },
+    srvtest: async () => { toast('Test en cours…'); await store.pull(); if (store.status === 'ok' && store.data?.dirty) await store.push(); syncBadge(); toast(store.status === 'ok' ? 'Le serveur répond : tout fonctionne.' : serverLine(), store.status !== 'ok'); },
     backup: async () => {
       D().lastBackup = Date.now(); save();
       await download(`mes-heures-sauvegarde-${today()}.json`, new Blob([JSON.stringify(D(), null, 1)], { type: 'application/json' }));
@@ -2171,8 +2428,8 @@ document.addEventListener('click', (ev) => {
       try { if (navigator.share) { await navigator.share({ title: 'Mes heures', text, url: APP_URL }); return; } } catch (e) { if (e?.name === 'AbortError') return; }
       try { await navigator.clipboard.writeText(APP_URL); toast('Lien copié : collez-le dans un message.'); } catch (e) { toast(APP_URL); }
     },
-    newday: () => { S.edit = { id: null, date: today(), start: '', end: '', pause: 0, note: '' }; go('jour'); },
-    editday: () => { const s = D().shifts.find((x) => x.id === ds.id); S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '' }; go('jour'); },
+    newday: () => { S.edit = { id: null, date: today(), start: '', end: '', pause: 0, note: '' }; openDay(); },
+    editday: () => { const s = D().shifts.find((x) => x.id === ds.id); S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '' }; openDay(); },
     saveday: () => {
       readDay(); const e = S.edit;
       if (!isValidISODate(e.date) || !isValidHHMM(e.start) || !isValidHHMM(e.end)) { toast('Indiquez la date, le début et la fin.', true); return; }
@@ -2180,9 +2437,9 @@ document.addEventListener('click', (ev) => {
       const shift = { id: e.id || uuid(), userId: 'me', date: e.date, start: e.start, end: e.end, breaks: pauseBreaks(e.pause, e.when), note: e.note.trim() || null, source: 'manual' };
       D().shifts = D().shifts.filter((s) => s.id !== shift.id).concat(shift); save();
       S.ym = { y: +e.date.slice(0, 4), m: +e.date.slice(5, 7) };
-      toast('Journée enregistrée.'); go('mois');
+      toast('Journée enregistrée.'); leave();
     },
-    delday: async () => { if (!(await ask('Supprimer cette journée ?', dayLong(S.edit.date), 'Supprimer', true))) return; D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); toast('Journée supprimée.'); go('mois'); },
+    delday: async () => { if (!(await ask('Supprimer cette journée ?', dayLong(S.edit.date), 'Supprimer', true))) return; D().shifts = D().shifts.filter((s) => s.id !== S.edit.id); save(); toast('Journée supprimée.'); leave(); },
     releve: () => { S.rk = S.rk || 'mois'; S.rd = `${S.ym.y}-${pad(S.ym.m)}-01`; go('releve'); },
     rkind: () => { S.rk = ds.v; if (ds.v !== 'mois' && S.rd.endsWith('-01') && S.ym.y === new Date().getFullYear() && S.ym.m === new Date().getMonth() + 1) S.rd = today(); render(); },
     rpdf: () => releveDownload('pdf'),
@@ -2276,8 +2533,12 @@ document.addEventListener('submit', async (ev) => {
     const texts = diffs.map(([l, g, fmt]) => `${l} : ${fmt(g(o))} → ${fmt(g(p))}`);
     if (interim !== !!D().interim) { list.push(`<li>IFM et congés payés : <b>${interim ? 'affichés' : 'masqués'}</b></li>`); texts.push(`IFM et congés payés ${interim ? 'affichés' : 'masqués'}`); }
     if (!list.length) { S.unlock = false; toast('Aucun changement.'); render(); return; }
-    if (!(await ask('Confirmer ces changements ?', 'Ils changent le calcul de vos heures et de votre salaire à partir de ce mois-ci. Vous pourrez revenir en arrière avec « Revenir comme avant ».', 'Enregistrer', false, { html: `<ul class="diff">${list.join('')}</ul>` }))) return;
-    keepUndo('Réglages de calcul modifiés', texts); p.custom = true; addVersion(p); D().interim = interim;
+    if (!(await ask('Confirmer ces changements ?', 'Vos estimations seront recalculées à partir de vos heures enregistrées. Vous pourrez revenir en arrière avec « Revenir comme avant ».', 'Enregistrer', false, { html: `<ul class="diff">${list.join('')}</ul>${scopeHtml()}` }))) return;
+    const sc = readScope(); texts.push(scopeText(sc));
+    keepUndo('Réglages de calcul modifiés', texts);
+    if (sc === 'all') for (const v of D().params) { for (const d of diffs) d[4](v, p); v.custom = true; }
+    else { p.custom = true; addVersion(p); }
+    D().interim = interim;
     S.unlock = false; save(); toast('Réglages enregistrés.'); render();
   }
   if (f.id === 'f-ind') {
@@ -2287,8 +2548,10 @@ document.addEventListener('submit', async (ev) => {
     const PER = { paidHour: 'par heure payée', workedDay: 'par jour travaillé', month: 'par mois' };
     const ind = { id: uuid(), label, amountCents: cents, per: f.per.value, subjectToContributions: f.subject.checked, inIndemnityBase: f.inbase.checked };
     const desc = `${label} : ${euros(cents)} ${PER[ind.per]}${ind.subjectToContributions ? '' : ', non soumise à cotisations'}`;
-    if (!(await ask('Ajouter cette prime ?', `${desc}. Elle sera comptée à partir de ce mois-ci.`, 'Ajouter'))) return;
-    keepUndo(`Prime ajoutée : ${label}`, [desc]); const p = clone(current()); p.indemnities = [...(p.indemnities || []), ind]; p.custom = true; addVersion(p);
+    if (!(await ask('Ajouter cette prime ?', `${desc}.`, 'Ajouter', false, { html: scopeHtml() }))) return;
+    const sc = readScope(); keepUndo(`Prime ajoutée : ${label}`, [desc, scopeText(sc)]);
+    if (sc === 'all') for (const v of D().params) { v.indemnities = [...(v.indemnities || []), { ...ind }]; v.custom = true; }
+    else { const p = clone(current()); p.indemnities = [...(p.indemnities || []), ind]; p.custom = true; addVersion(p); }
     S.unlock = false; save(); toast('Prime ajoutée.'); render();
   }
   if (f.id === 'f-profil') {
@@ -2305,11 +2568,14 @@ document.addEventListener('submit', async (ev) => {
     if (cents === o.hourlyRateCents) { toast('Taux inchangé.'); return; }
     const ch = Math.round(((cents - o.hourlyRateCents) / o.hourlyRateCents) * 100);
     const warn = Math.abs(ch) >= 20 ? `<p class="warnt">⚠ ${ch > 0 ? 'Hausse' : 'Baisse'} de ${Math.abs(ch)} % : vérifiez le montant et la virgule.</p>` : '';
-    const from = f.from.value || monthStart();
-    if (!isValidISODate(from) || from < monthStart()) { toast('Date : à partir du 1er de ce mois au plus tôt (les mois passés ne sont pas modifiés).', true); return; }
-    if (!(await ask('Changer votre taux horaire ?', `De ${euros(o.hourlyRateCents)} à ${euros(cents)} de l'heure, à partir du ${formatDateFR(from)} (jours déjà saisis depuis cette date compris). Les jours d'avant ne changent pas.`, 'Changer', false, { html: warn }))) { render(); return; }
-    keepUndo('Taux horaire changé', [`${euros(o.hourlyRateCents)} → ${euros(cents)} à partir du ${formatDateFR(from)}`]);
-    const p = clone(resolveParams(versions(), from)); p.hourlyRateCents = cents; addVersion(p, from); save(); toast('Taux horaire enregistré.'); render();
+    const sc = f.querySelector('[name=rscope]:checked')?.value || 'all'; const from = f.from.value || monthStart();
+    if (sc === 'from' && !isValidISODate(from)) { toast('Indiquez la date de début du nouveau taux.', true); return; }
+    const when = sc === 'all' ? 'pour tous vos mois : toutes vos estimations seront recalculées' : `à partir du ${formatDateFR(from)} (jours déjà saisis depuis cette date compris) ; les jours d'avant ne changent pas`;
+    if (!(await ask('Changer votre taux horaire ?', `De ${euros(o.hourlyRateCents)} à ${euros(cents)} de l'heure, ${when}.`, 'Changer', false, { html: warn }))) { render(); return; }
+    keepUndo('Taux horaire changé', [`${euros(o.hourlyRateCents)} → ${euros(cents)}`, scopeText(sc, from)]);
+    if (sc === 'all') for (const v of D().params) v.hourlyRateCents = cents;
+    else { const p = clone(resolveParams(versions(), from)); p.hourlyRateCents = cents; addVersion(p, from); }
+    save(); toast('Taux horaire enregistré : montants recalculés.'); render();
   }
   if (f.id === 'f-email' || f.id === 'f-pw') {
     const reauth = async () => { const { error } = await sb.auth.signInWithPassword({ email: store.user.email, password: f.pw.value }); if (error) throw (/invalid login/i.test(error.message) ? 'Mot de passe actuel incorrect.' : error); };
@@ -2493,6 +2759,7 @@ function migrate() {
   });
   const recovering = /type=recovery/.test(location.hash);
   await store.init(); migrate();
+  initNav();
   S.view = recovering ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); syncBadge();
   if (store.user && store.data?.dirty) store.push(); })();
 }

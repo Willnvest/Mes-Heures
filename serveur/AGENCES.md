@@ -1,31 +1,32 @@
 # Agences d'intérim : comment sont gérées les règles de paie
 
 Les règles sont décrites dans `src/app.js`, objet `AGENCIES`, **sans code** : il suffit de remplir des valeurs.
+Chaque agence a un profil indépendant et un statut par groupe de règles.
 
-| Agence   | Statut                    | Justificatifs |
-|----------|---------------------------|---------------|
-| Accesud  | Vérifiées sur documents   | bulletin + relevé mensuel d'octobre 2026 (à passer « validées » après le contrôle de novembre) |
-| Adecco   | Non renseignées           | en attente : bulletin + relevé détaillé du même mois (collègue) |
-| Manpower | Non renseignées           | aucun document |
-| Autre    | Non renseignées           | — |
+| Agence   | Statut global            | Comptage / majorations / heures sup | IFM-ICCP | Cotisations | Justificatifs |
+|----------|--------------------------|-------------------------------------|----------|-------------|---------------|
+| Accesud  | Vérifié sur justificatifs | vérifiés                            | à vérifier (10 %) | vérifiées (17,9 %) | bulletin + relevé d'octobre 2026 ; novembre à contrôler |
+| Adecco   | Provisoire               | **repris d'Accesud (provisoire)**   | 10 % minimum légal (provisoire) | 22 % ordre de grandeur (provisoire) | en attente : relevé détaillé + bulletin du même mois |
+| Manpower | Provisoire               | **repris d'Accesud (provisoire)**   | 10 % minimum légal (provisoire) | 22 % ordre de grandeur (provisoire) | aucun document |
+| Autre    | Non renseigné            | minimums légaux, aucune majoration  | 10 %     | 22 %        | — |
 
-Statuts possibles : `non_renseigne`, `a_verifier`, `verifie` (contrôlé sur un mois de documents), `valide` (plusieurs mois).
+Statuts possibles : `non_renseigne`, `provisoire`, `a_verifier`, `verifie` (justificatifs d'un mois), `valide` (plusieurs mois).
+Tant qu'une agence n'est pas vérifiée, ses montants sont affichés « provisoires » partout (en-tête, Mon salaire, exports).
 
-## Sans justificatif
-Une agence sans règles utilise `PROVISIONAL` : uniquement des minimums du Code du travail
-(heures sup +25 %/+50 % au-delà de 35 h, IFM et ICCP 10 %, plage de nuit légale 21h-6h), **aucune** majoration
-de nuit, dimanche ou férié, cotisations 22 % (ordre de grandeur). Les montants sont alors affichés
-« provisoires » partout (en-tête, Mon salaire, exports). Les règles Accesud ne sont jamais copiées.
+Les éléments **individuels** ne sont jamais copiés d'une agence à l'autre : taux horaire, primes et indemnités,
+impôt à la source restent ceux du salarié.
 
-## Ajouter les règles d'une agence à réception des documents
+## Intégrer les règles d'une agence à réception des documents
 1. Comparer le relevé d'heures et le bulletin du même mois (comme pour Accesud en octobre).
-2. Remplir `rules` (mêmes rubriques que pour Accesud), `sources`, `status: 'verifie'`, et passer `version` à 1.
+2. Remplacer `provisionalAgency('Adecco')` par un profil complet : `rules`, `sources`, statuts de `groups`, `status: 'verifie'`, `version: 2`.
 3. Ajouter un test qui reproduit le bulletin (brut et net) au centime près.
-4. Publier. Les salariés de cette agence qui n'ont pas modifié leurs réglages reçoivent les règles automatiquement.
+4. Publier. Les salariés de cette agence qui n'ont pas modifié leurs réglages reçoivent les règles automatiquement,
+   et **tous leurs mois sont recalculés** à partir de leurs heures (aucune ressaisie).
 
-## Ce que chaque salarié peut régler lui-même
-Taux horaire (avec date de début, pour une nouvelle mission), heures normales par semaine, heures sup (2 tranches),
-majorations nuit / dimanche / férié / samedi, IFM, ICCP, cotisations, impôt à la source, et ses **primes et indemnités**
-(par heure, par jour ou par mois, soumises ou non à cotisations, comptées ou non dans l'IFM/ICCP).
-Chaque modification crée une nouvelle version datée (les mois passés ne bougent pas), passe par un avertissement
-et un récapitulatif, est inscrite dans l'historique et peut être annulée.
+## Changements faits par le salarié
+- **Changer d'agence** (Profil) : par défaut, tous les mois sont recalculés avec la nouvelle agence (correction d'une
+  erreur de choix). Une case permet de ne l'appliquer qu'à partir du mois en cours (vrai changement d'agence).
+- **Taux, majorations, primes** : au moment de confirmer, le salarié choisit « Tous mes mois » (par défaut, tout est
+  recalculé) ou « à partir de ce mois-ci / d'une date » (nouvelle mission).
+- Les heures saisies ne sont jamais modifiées : les montants sont toujours recalculés à partir d'elles.
+- Chaque changement est inscrit dans l'historique (Réglages) avec sa portée, et peut être annulé.

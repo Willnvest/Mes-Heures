@@ -7,6 +7,12 @@ Les données restent sur le téléphone. L'application se met à jour automatiqu
 
 
 ## Journal des versions
+- **8 décembre 2026** : Adecco et Manpower reprennent provisoirement le comptage des heures et les majorations d'Accesud
+  (statut « Provisoire » par groupe de règles) ; recalcul de tous les mois après un changement d'agence ou de réglages
+  (choix « tous mes mois » ou « à partir de… ») ; touche et geste Retour (historique réel, question avant de quitter,
+  protection des saisies) ; calendrier : appui long (afficher, modifier, copier, sélectionner, supprimer), sélection
+  multiple, suppression multiple avec annulation, copie vers un ou plusieurs jours, copie d'une période, conflits ;
+  état du serveur et bouton « Tester la connexion » dans Profil.
 - **2 décembre 2026** : gestion multi-agences (profils de règles déclaratifs et statuts de validation, paramètres provisoires
   légaux pour les agences sans justificatif, montants marqués « provisoires »), changement d'agence daté, taux horaire daté
   (nouvelle mission), primes et indemnités, historique des modifications, page Confidentialité, message clair et accès
