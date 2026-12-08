@@ -118,6 +118,8 @@ label.filebtn{flex-direction:row;align-items:center;justify-content:center;font-
 #modal{position:fixed;inset:0;z-index:10;background:rgb(0 0 0/.45);display:none;align-items:flex-end;justify-content:center}#modal.show{display:flex}
 .sheet{background:var(--card);border-radius:22px 22px 0 0;padding:22px 16px calc(22px + env(safe-area-inset-bottom));width:100%;max-width:600px;display:flex;flex-direction:column;gap:12px}.sheet p{color:var(--mut)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+body.locked>*:not(#lockscreen):not(#toast):not(#modal){display:none!important}#lockscreen{max-width:560px;margin:0 auto;padding:16px}
+.hint.bad{color:var(--red,#e5484d)}.card.adm{border-color:var(--blue)}
 </style>
 </head>
 <body>
@@ -1594,7 +1596,7 @@ const authError = (e) => {
 
 /* ====================== Outils ====================== */
 const APP_URL = 'https://willnvest.github.io/Mes-Heures/';
-const APP_VERSION = '2026.12.08-admin';
+const APP_VERSION = '2026.12.08-v22';
 
 /* ====================== Contrôle à distance (centre d'administration) ======================
    La configuration (arrêt général, message, interrupteurs) est lue dans Supabase au démarrage, toutes les minutes
@@ -1666,10 +1668,68 @@ async function track(kind, ref) {
     if ((was === 'suspendu') !== (data.status === 'suspendu')) render(); // ne redessine (et n'efface une saisie) que si la suspension change
   } catch (e) {}
 }
+/* ====================== Identité obligatoire (nom, prénom, téléphone, n° d'intérimaire, agence) ======================
+   Enregistrée dans le registre du serveur (fonction update_my_profile, qui ne peut écrire que la ligne du compte connecté)
+   et dans les données du compte. Le profil n'est « complet » qu'une fois l'enregistrement CONFIRMÉ par le serveur. */
+const AGENCES = [['accesud', 'Accesud'], ['adecco', 'Adecco'], ['manpower', 'Manpower'], ['autre', 'Autre agence']];
+const tidy = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+/** Téléphone : « 06 12 34 56 78 », « +33 6… » ou numéro international « +… ». Renvoie la forme propre, ou null. */
+function normPhone(v) {
+  const raw = tidy(v).replace(/[\s.()-]/g, '');
+  const nat = raw.replace(/^(\+|00)33(?=[1-9]\d{8}$)/, '0');
+  if (/^0[1-9]\d{8}$/.test(nat)) return nat.replace(/(\d{2})(?=\d)/g, '$1 ');
+  if (/^(\+|00)[1-9]\d{7,14}$/.test(raw)) return raw.replace(/^00/, '+');
+  return null;
+}
+/** Valeurs actuelles de l'identité (données du compte, ou formulaire d'inscription pour un nouveau compte). */
+function identity(d = D()) {
+  const pr = d?.profile || {}; const m = store.user?.user_metadata || {};
+  return { prenom: tidy(d?.name || m.first_name), nom: tidy(pr.nom || m.last_name), tel: tidy(pr.tel || m.phone), matricule: tidy(pr.matricule || m.interim_number),
+    agence: d?.agency || m.agency || '', agenceNom: tidy(pr.agenceNom || m.agency_name) };
+}
+/** Contrôle des 5 informations obligatoires. Renvoie { champ: message } (vide = tout est bon). */
+function identityErrors(v) {
+  const e = {}; const nameRe = /^[\p{L}][\p{L}' ’.-]*$/u;
+  if (!v.prenom) e.prenom = 'Indiquez votre prénom.'; else if (v.prenom.length > 60 || !nameRe.test(v.prenom)) e.prenom = 'Prénom : lettres, espaces, apostrophes et tirets seulement.';
+  if (!v.nom) e.nom = 'Indiquez votre nom.'; else if (v.nom.length > 60 || !nameRe.test(v.nom)) e.nom = 'Nom : lettres, espaces, apostrophes et tirets seulement.';
+  if (!v.tel) e.tel = 'Indiquez votre numéro de téléphone.'; else if (!normPhone(v.tel)) e.tel = 'Téléphone invalide : ex. 06 12 34 56 78 ou +33 6 12 34 56 78.';
+  if (!v.matricule) e.matricule = 'Indiquez votre numéro d\'intérimaire (il figure sur vos bulletins).'; else if (v.matricule.length > 30 || !/^[\p{L}\d][\p{L}\d ./-]*$/u.test(v.matricule)) e.matricule = 'N° d\'intérimaire : lettres, chiffres, espaces, points, tirets ou /.';
+  if (!AGENCES.some(([k]) => k === v.agence)) e.agence = 'Choisissez votre agence d\'intérim.';
+  else if (v.agence === 'autre' && (v.agenceNom.length < 2 || v.agenceNom.length > 60)) e.agenceNom = 'Indiquez le nom de votre agence.';
+  return e;
+}
+const identityOk = (d = D()) => !!d?.identiteOk && !Object.keys(identityErrors(identity(d))).length;
+const identitySig = (v) => [v.prenom, v.nom, v.tel, v.matricule, v.agence, v.agence === 'autre' ? v.agenceNom : ''].join('|');
+/** Envoie l'identité au serveur. Ne marque le profil complet qu'après confirmation. */
+async function saveIdentity() {
+  const v = identity(); const err = identityErrors(v);
+  if (Object.keys(err).length) return { ok: false, msg: Object.values(err)[0] };
+  if (!sb || !store.user) return { ok: false, msg: 'Pas de connexion au serveur.' };
+  try {
+    const call = sb.rpc('update_my_profile', { p_first: v.prenom, p_last: v.nom, p_phone: normPhone(v.tel), p_interim: v.matricule, p_agency: v.agence, p_agency_name: v.agence === 'autre' ? v.agenceNom : null });
+    const { data, error } = await Promise.race([call, new Promise((_, no) => setTimeout(() => no(new Error('délai dépassé')), 12000))]);
+    if (error || !data?.ok) throw error || new Error('refus');
+    const d = D(); d.identiteOk = d.identiteOk || new Date().toISOString(); delete d.identitePending; save();
+    try { localStorage.setItem('mes-heures:registre:' + store.user.id, identitySig(v)); } catch (e) {}
+    return { ok: true };
+  } catch (e) {
+    const m = String(e?.message || e);
+    if (/Could not find the function|PGRST202|function .*update_my_profile.* does not exist/i.test(m)) return { ok: false, missing: true, msg: 'Serveur pas encore mis à jour.' };
+    return { ok: false, msg: /CHAMP_INVALIDE/.test(m) ? 'Le serveur a refusé une information : vérifiez les champs.' : 'Enregistrement impossible pour le moment (connexion au serveur). Vos informations sont gardées sur ce téléphone : touchez « Réessayer ».' };
+  }
+}
+/** Après une modification (ou une agence changée) : renvoi au registre si nécessaire, sans bloquer l'application. */
 async function syncRegistry() {
   if (!sb || !store.user || !D()) return;
-  const pr = D().profile || {}; const v = [D().name || '', pr.nom || '', pr.tel || ''].join('|'); const k = 'mes-heures:registre:' + store.user.id;
-  try { if (localStorage.getItem(k) === v) return; const { error } = await sb.rpc('update_my_registry', { p_first: D().name || '', p_last: pr.nom || '', p_phone: pr.tel || '' }); if (!error) localStorage.setItem(k, v); } catch (e) {}
+  const v = identity(); if (Object.keys(identityErrors(v)).length) return;
+  const k = 'mes-heures:registre:' + store.user.id;
+  try { if (D().identiteOk && localStorage.getItem(k) === identitySig(v)) return; } catch (e) {}
+  const r = await saveIdentity(); if (!r.ok && D()) { D().identitePending = true; save(); if (r.missing) S.idServerMissing = true; }
+}
+/** Accès administrateur : bouton visible seulement si le SERVEUR confirme que ce compte figure dans la liste des administrateurs. */
+async function checkAdmin() {
+  if (!sb || !store.user) { S.isAdmin = false; return; }
+  try { const { data, error } = await sb.rpc('admin_whoami', { p_login: false }); const was = !!S.isAdmin; S.isAdmin = !error && data?.listed === true; if (was !== S.isAdmin && S.started && !S.busy && !MODAL.cancel && S.view === 'reglages') render(); } catch (e) { S.isAdmin = false; }
 }
 const myLink = () => (S.reg?.code ? `${APP_URL}?r=${S.reg.code}` : APP_URL);
 /** Lien personnel reçu (?r=CODE) : gardé pour l'inscription, visite comptée une fois par appareil (numéro aléatoire). */
@@ -1715,19 +1775,28 @@ function ask(title, text, ok, danger, o = {}) {
   return new Promise((res) => {
     const m = $('#modal');
     m.innerHTML = `<div class="sheet"><h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}${o.html || ''}${o.word ? `<label>Pour confirmer, écrivez ${o.word}<input id="askword" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>` : ''}<div class="two"><button class="btn line" data-r="0">${esc(o.cancel || 'Annuler')}</button><button class="btn ${danger ? 'red' : ''}" data-r="1" ${o.word ? 'disabled' : ''}>${esc(ok)}</button></div></div>`;
-    m.className = 'show'; MODAL.cancel = () => { m.className = ''; MODAL.cancel = null; res(false); };
+    m.className = 'show'; guardOn('modal'); MODAL.cancel = () => { m.className = ''; MODAL.cancel = null; res(false); };
     const w = $('#askword'); if (w) w.oninput = () => { m.querySelector('[data-r="1"]').disabled = w.value.trim().toUpperCase() !== o.word; };
-    m.onclick = (e) => { const r = e.target.closest('[data-r]'); if (!r && e.target !== m) return; if (r?.disabled) return; m.className = ''; MODAL.cancel = null; res(r?.dataset.r === '1'); };
+    m.onclick = (e) => { const r = e.target.closest('[data-r]'); if (!r && e.target !== m) return; if (r?.disabled) return; m.className = ''; MODAL.cancel = null; guardOff('modal'); res(r?.dataset.r === '1'); };
   });
 }
 const MODAL = { cancel: null };
+/** Demande le mot de passe du compte dans une fenêtre (renvoie le texte, ou null). */
+function askPassword() {
+  return new Promise((res) => {
+    const m = $('#modal');
+    m.innerHTML = `<div class="sheet"><h3>Mot de passe du compte</h3><p class="small">Pour confirmer que c'est bien vous.</p><input id="askpw" type="password" autocomplete="current-password"><div class="two"><button class="btn line" data-r="0">Annuler</button><button class="btn" data-r="1">Valider</button></div></div>`;
+    m.className = 'show'; guardOn('modal'); MODAL.cancel = () => { m.className = ''; MODAL.cancel = null; res(null); };
+    m.onclick = (e) => { const r = e.target.closest('[data-r]'); if (!r) return; const v = $('#askpw').value; m.className = ''; MODAL.cancel = null; guardOff('modal'); res(r.dataset.r === '1' && v ? v : null); };
+  });
+}
 /** Menu ou choix à plusieurs boutons. items : [valeur, libellé, classe?]. Renvoie la valeur choisie, ou null (Fermer / Retour). */
 function choose(title, text, items, o = {}) {
   return new Promise((res) => {
     const m = $('#modal');
     m.innerHTML = `<div class="sheet menu"><h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}${o.html || ''}${items.map(([v, l, c]) => `<button class="btn ${c || 'soft'}" data-r="${esc(v)}">${esc(l)}</button>`).join('')}<button class="btn line" data-r="">${esc(o.cancel || 'Fermer')}</button></div>`;
-    m.className = 'show'; MODAL.cancel = () => { m.className = ''; MODAL.cancel = null; res(null); };
-    m.onclick = (e) => { const r = e.target.closest('[data-r]'); if (!r && e.target !== m) return; m.className = ''; MODAL.cancel = null; res(r?.dataset.r || null); };
+    m.className = 'show'; guardOn('modal'); MODAL.cancel = () => { m.className = ''; MODAL.cancel = null; res(null); };
+    m.onclick = (e) => { const r = e.target.closest('[data-r]'); if (!r && e.target !== m) return; m.className = ''; MODAL.cancel = null; guardOff('modal'); res(r?.dataset.r || null); };
   });
 }
 /** Message avec bouton « Annuler » pendant 8 secondes (protection contre les suppressions accidentelles). */
@@ -1753,7 +1822,7 @@ const M = (c) => (S.hide ? `<span class="masked" aria-label="montant masqué">${
 const maskText = (t) => (S.hide ? String(t).replace(/[−-]?\s?\d[\d\s  ]*,\d{2}\s?€/g, `${MASK} €`) : t);
 const EYE_OPEN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7c2 0 3.8.7 5.2 1.6M22 12s-3.6 7-10 7c-2 0-3.8-.7-5.2-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M3 3l18 18"/></svg>';
-const eyeBtn = () => `<button class="eye" data-a="eye" aria-pressed="${S.hide}" aria-label="${S.hide ? 'Afficher les montants' : 'Masquer les montants'}" title="${S.hide ? 'Afficher les montants' : 'Masquer les montants'}">${S.hide ? EYE_OFF : EYE_OPEN}</button>`;
+const eyeBtn = () => `<button type="button" class="eye" data-a="eye" aria-pressed="${S.hide}" aria-label="${S.hide ? 'Afficher les montants' : 'Masquer les montants'}" title="${S.hide ? 'Afficher les montants' : 'Masquer les montants'}">${S.hide ? EYE_OFF : EYE_OPEN}</button>`;
 const S = { view: 'mois', ym: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 }, draft: null, edit: null, week: mondayOf(today()), hide: true };
 S.hide = startHidden();
 const D = () => store.data;
@@ -1884,6 +1953,120 @@ function applyRules(p, key) {
 function applyAgency(d) { for (const p of d.params) applyRules(p, d.agency || 'autre'); }
 const agencyOptions = (sel) => Object.entries(AGENCIES).map(([k, a]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${a.name}${a.status === 'provisoire' ? ' (règles provisoires)' : a.rules ? '' : ' (règles non renseignées)'}</option>`).join('');
 
+/* ====================== Verrouillage de l'application (empreinte, visage ou code du téléphone) ======================
+   Technique : WebAuthn, l'authentification intégrée au téléphone, seule disponible pour une application web (PWA).
+   Mes heures ne voit JAMAIS d'image du visage ni d'empreinte : le téléphone vérifie lui-même et renvoie seulement
+   une signature « reconnu », que l'application contrôle avec la clé publique enregistrée à l'activation.
+   Rien de biométrique n'est envoyé au serveur. Secours : le code du téléphone (proposé par le système), ou le mot de passe du compte. */
+const LOCK = { avail: null, last: Date.now(), hiddenAt: null, fails: 0, auto: false, busy: false };
+const DELAYS = [[0, 'Immédiatement (dès que l\'application passe en arrière-plan)'], [60, 'Après 1 minute'], [300, 'Après 5 minutes'], [900, 'Après 15 minutes']];
+const b64u = {
+  enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+  dec: (t) => { const x = t.replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(x + '='.repeat((4 - (x.length % 4)) % 4)), (c) => c.charCodeAt(0)); },
+};
+const lockKey = () => 'mes-heures:verrou:' + (store.user?.id || '');
+function lockCfg() { try { return store.user ? JSON.parse(localStorage.getItem(lockKey()) || 'null') : null; } catch (e) { return null; } }
+function setLockCfg(c) { try { if (c) localStorage.setItem(lockKey(), JSON.stringify(c)); else localStorage.removeItem(lockKey()); } catch (e) {} }
+/** Verrou voulu : activé sur ce téléphone, ou activé sur le compte (une préférence locale effacée ne suffit pas à l'enlever). */
+const lockWanted = () => !!store.user && (!!lockCfg() || D()?.verrou === true);
+const lockDelay = () => { const d = lockCfg()?.delay; return DELAYS.some(([v]) => v === d) ? d : 60; };
+async function detectLock() {
+  try { LOCK.avail = !!(window.isSecureContext && window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch (e) { LOCK.avail = false; }
+}
+const sha256 = async (b) => new Uint8Array(await crypto.subtle.digest('SHA-256', b));
+function derToRaw(der) { // signature ECDSA (format DER) → r||s (64 octets) pour WebCrypto
+  let i = 2; if (der[1] & 0x80) i += der[1] & 0x7f; const part = () => { i++; const len = der[i++]; let v = der.slice(i, i + len); i += len; while (v.length > 32 && v[0] === 0) v = v.slice(1); const o = new Uint8Array(32); o.set(v, 32 - v.length); return o; };
+  const r = part(), s2 = part(); const out = new Uint8Array(64); out.set(r); out.set(s2, 32); return out;
+}
+async function enableLock(delay) {
+  const cred = await navigator.credentials.create({ publicKey: {
+    rp: { name: 'Mes heures', id: location.hostname }, user: { id: new TextEncoder().encode(store.user.id), name: store.user.email || 'compte', displayName: 'Mes heures' },
+    challenge: crypto.getRandomValues(new Uint8Array(32)), pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' }, timeout: 60000, attestation: 'none' } });
+  let pub = null, alg = null; try { pub = cred.response.getPublicKey?.(); alg = cred.response.getPublicKeyAlgorithm?.(); } catch (e) {}
+  setLockCfg({ id: b64u.enc(cred.rawId), pub: pub ? b64u.enc(pub) : null, alg: alg ?? null, delay, at: new Date().toISOString() });
+  D().verrou = true; save();
+}
+/** Demande au téléphone de reconnaître la personne. Renvoie true seulement si TOUS les contrôles passent. */
+async function verifyLock() {
+  const cfg = lockCfg(); if (!cfg) throw new Error('nocred');
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  const a = await navigator.credentials.get({ publicKey: { challenge, rpId: location.hostname, allowCredentials: [{ type: 'public-key', id: b64u.dec(cfg.id), transports: ['internal'] }], userVerification: 'required', timeout: 60000 } });
+  const ad = new Uint8Array(a.response.authenticatorData); const cdj = new Uint8Array(a.response.clientDataJSON);
+  const cd = JSON.parse(new TextDecoder().decode(cdj));
+  const rp = await sha256(new TextEncoder().encode(location.hostname));
+  if (b64u.enc(a.rawId) !== cfg.id || cd.type !== 'webauthn.get' || cd.challenge !== b64u.enc(challenge) || cd.origin !== location.origin) return false;
+  if (!rp.every((x, i) => x === ad[i]) || !(ad[32] & 0x01) || !(ad[32] & 0x04)) return false; // présence ET vérification de la personne
+  if (cfg.pub && (cfg.alg === -7 || cfg.alg === -257)) {
+    const algo = cfg.alg === -7 ? { name: 'ECDSA', namedCurve: 'P-256' } : { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
+    const key = await crypto.subtle.importKey('spki', b64u.dec(cfg.pub), algo, false, ['verify']);
+    const data = new Uint8Array(ad.length + 32); data.set(ad); data.set(await sha256(cdj), ad.length);
+    const sig = new Uint8Array(a.response.signature);
+    const ok = await crypto.subtle.verify(cfg.alg === -7 ? { name: 'ECDSA', hash: 'SHA-256' } : algo, key, cfg.alg === -7 ? derToRaw(sig) : sig, data);
+    if (!ok) return false;
+  }
+  return true;
+}
+async function logoutNow() { await store.flush(); try { await sb.auth.signOut(); } catch (e) {} store.forget(); S.isAdmin = false; S.authMode = 'login'; S.view = 'compte'; render(); }
+function lockNow() { if (!lockWanted() || S.locked) return; if (MODAL.cancel) { MODAL.cancel(); guardOff('modal'); } S.locked = true; LOCK.fails = 0; LOCK.auto = false; S.lockPw = false; paintLock(); }
+function unlockNow() { S.locked = false; LOCK.last = Date.now(); LOCK.fails = 0; S.lockPw = false; paintLock(); }
+/** L'écran de verrouillage recouvre l'application sans l'effacer : une saisie en cours est retrouvée après déverrouillage. */
+function paintLock() {
+  let el = document.getElementById('lockscreen');
+  if (!S.locked) { if (el) el.remove(); document.body.classList.remove('locked'); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'lockscreen'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); document.body.appendChild(el); }
+  document.body.classList.add('locked'); el.innerHTML = V.verrou();
+  const ios = deviceInfo()[0] === 'ios';
+  if (lockCfg() && LOCK.avail && !LOCK.auto && !ios && document.visibilityState === 'visible') { LOCK.auto = true; setTimeout(() => tryUnlock(), 250); }
+}
+async function tryUnlock() {
+  if (LOCK.busy) return; LOCK.busy = true;
+  try { if (await verifyLock()) { unlockNow(); return; } LOCK.fails++; }
+  catch (e) { if (e?.message === 'nocred') S.lockPw = true; else LOCK.fails++; }
+  finally { LOCK.busy = false; }
+  if (S.locked) paintLock();
+}
+V.verrou = () => {
+  const cfg = lockCfg(); const bio = cfg && LOCK.avail !== false;
+  return `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1><p class="lead">Application verrouillée</p></div>
+  <section class="card">
+    ${bio ? `<button class="btn big" data-l="unlock">Déverrouiller</button><p class="small">Avec l'empreinte, le visage ou le code de votre téléphone, selon ce qu'il propose.</p>` : `<p class="small">${cfg ? 'Le déverrouillage par le téléphone n\'est pas disponible en ce moment.' : 'Le verrouillage est activé sur votre compte mais pas encore sur ce téléphone.'} Utilisez le mot de passe de votre compte.</p>`}
+    ${LOCK.fails >= 3 ? '<p class="warnt">Plusieurs essais n\'ont pas abouti. Le téléphone propose normalement son code de secours ; sinon, utilisez le mot de passe de votre compte.</p>' : LOCK.fails ? '<p class="small">Non reconnu ou annulé. Réessayez.</p>' : ''}
+    ${S.lockPw || !bio ? `<form id="f-lockpw"><label>Mot de passe de votre compte<input name="pw" type="password" autocomplete="current-password" required></label><button class="btn ${bio ? 'soft' : 'big'}">Déverrouiller avec le mot de passe</button><p class="small">Connexion Internet nécessaire.</p></form>` : '<button class="btn line" data-l="pw">Utiliser mon mot de passe</button>'}
+    <button class="btn line" data-l="logout">Me déconnecter</button></section>`;
+};
+function lockSection() {
+  if (!store.user) return '';
+  const cfg = lockCfg(); const d = lockDelay();
+  const sel = `<label>Verrouiller<select id="lockdelay">${DELAYS.map(([v, l]) => `<option value="${v}" ${v === d ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
+  const body = LOCK.avail === null ? '<p class="small">Vérification des possibilités de ce téléphone…</p>'
+    : cfg ? `<p><span class="badge ok">Activé sur ce téléphone</span></p>${sel}<div class="two"><button class="btn soft" data-a="locktest">Tester</button><button class="btn line" data-a="lockoff">Désactiver</button></div>`
+      : !LOCK.avail ? `<p class="small">Ce téléphone (ou ce navigateur) ne propose pas de déverrouillage par empreinte ou visage aux applications web : la fonction n'est pas disponible ici. Vérifiez qu'une empreinte, un visage ou un code de verrouillage est enregistré dans les réglages du téléphone, puis rouvrez Mes heures.</p>${D()?.verrou ? '<p class="small">Verrouillage activé sur votre compte : sur ce téléphone, il se déverrouille avec votre mot de passe.</p><button class="btn line" data-a="lockoff">Désactiver le verrouillage</button>' : ''}`
+        : `${D()?.verrou ? '<p><span class="badge warn">Activé sur votre compte, pas sur ce téléphone</span></p><p class="small">Ici, l\'application se déverrouille pour l\'instant avec votre mot de passe.</p>' : '<p class="small">À l\'ouverture et après un délai sans utilisation, Mes heures demandera la reconnaissance de votre téléphone.</p>'}${sel}<button class="btn soft" data-a="lockon">Activer le déverrouillage biométrique${D()?.verrou ? ' sur ce téléphone' : ''}</button>${D()?.verrou ? '<button class="btn line" data-a="lockoff">Désactiver le verrouillage</button>' : ''}`;
+  return `<section class="card"><h3>Sécurité et déverrouillage</h3>${body}
+    <p class="small">Méthode : celle que vous avez enregistrée dans les réglages du téléphone (empreinte digitale ou reconnaissance faciale, avec le code du téléphone en secours). Une application web ne peut pas imposer l'une plutôt que l'autre, ni savoir laquelle est installée ; le téléphone peut appeler cela une « clé d'accès ».</p>
+    <p class="small">Aucune image du visage, aucune empreinte ni aucun modèle biométrique n'est lu, enregistré ou envoyé par Mes heures : le téléphone répond seulement « reconnu » ou « refusé ». Ce verrou protège l'accès à l'application sur ce téléphone ; il est distinct de la double authentification de l'administration.</p></section>`;
+}
+document.addEventListener('visibilitychange', () => {
+  if (!lockWanted()) return;
+  if (document.visibilityState === 'hidden') { LOCK.hiddenAt = Date.now(); if (lockDelay() === 0) lockNow(); }
+  else if (LOCK.hiddenAt != null) { const gone = Date.now() - LOCK.hiddenAt; LOCK.hiddenAt = null; if (gone >= lockDelay() * 1000) lockNow(); else LOCK.last = Date.now(); if (S.locked) { LOCK.auto = false; paintLock(); } }
+});
+['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, () => { LOCK.last = Date.now(); }, true));
+setInterval(() => { if (lockWanted() && !S.locked && document.visibilityState === 'visible' && Date.now() - LOCK.last >= Math.max(lockDelay(), 60) * 1000) lockNow(); }, 10000);
+document.addEventListener('click', async (ev) => {
+  const b = ev.target.closest('#lockscreen [data-l]'); if (!b) return; ev.preventDefault();
+  if (b.dataset.l === 'unlock') tryUnlock();
+  if (b.dataset.l === 'pw') { S.lockPw = true; paintLock(); document.querySelector('#f-lockpw input')?.focus(); }
+  if (b.dataset.l === 'logout') { if (await ask('Se déconnecter ?', 'Vos données restent dans votre compte ; les saisies pas encore envoyées sont gardées sur ce téléphone.', 'Me déconnecter')) { unlockNow(); await logoutNow(); } }
+});
+document.addEventListener('submit', async (ev) => {
+  if (ev.target.id !== 'f-lockpw') return; ev.preventDefault(); ev.stopImmediatePropagation();
+  const pw = ev.target.pw.value; if (!pw || !store.user?.email) return;
+  try { const { error } = await sb.auth.signInWithPassword({ email: store.user.email, password: pw }); if (error) throw error; unlockNow(); toast('Déverrouillé.'); }
+  catch (e) { toast(authError(e), true); }
+}, true);
+
 V.maintenance = () => { const c = CFG.data || {}; return `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1></div>
   <section class="card attn" role="alert"><h3>Maintenance en cours</h3><p>${esc(c.message || '')}</p>
     ${c.eta ? `<p class="small">Rétablissement estimé : ${esc(new Date(c.eta).toLocaleString('fr-FR', { dateStyle: 'full', timeStyle: 'short' }))}</p>` : ''}
@@ -1903,12 +2086,43 @@ V.compte = () => {
   ${!signup && !on('connexion') ? '<section class="card attn"><h3>Connexion temporairement indisponible</h3><p>Réessayez un peu plus tard. Vos données sont conservées.</p></section>' : ''}
   <form class="card" id="f-auth">
     <h3>${signup ? 'Créer mon compte' : 'Me connecter'}</h3>
+    ${signup ? identityFields(S.su || {}, true) : ''}
     <label>E-mail<input name="email" type="email" autocomplete="email" required value="${esc(S.authEmail || '')}"></label>
     <label>Mot de passe${signup ? '<span class="hint">8 caractères minimum. Notez-le : il servira à retrouver vos données.</span>' : ''}<input name="pw" type="password" minlength="8" autocomplete="${signup ? 'new-password' : 'current-password'}" required></label>
     <button class="btn big" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Patientez…' : signup ? 'Créer mon compte' : 'Me connecter'}</button>
     ${!signup ? '<button type="button" class="btn line" data-a="forgot">Mot de passe oublié</button>' : ''}
-    <p class="small">Vos heures et vos montants ne sont visibles que par vous. <a href="#" data-go="confidentialite">Confidentialité</a></p>
+    <p class="small">Vos heures et vos montants ne sont visibles que par vous.${signup ? ' Nom, prénom, téléphone, n° d\'intérimaire et agence sont obligatoires : ils identifient votre compte auprès du responsable de l\'application (registre des comptes) et figurent sur vos relevés. Ils ne servent à aucune prospection commerciale.' : ''} <a href="#" data-go="confidentialite">Confidentialité</a></p>
   </form>`;
+};
+/** Champs d'identité. v : valeurs ; all : tous les champs (inscription) ou seulement ceux qui manquent. */
+function identityFields(v, all, err = {}) {
+  const need = (k) => all || k in err;
+  const inp = (k, l, ac, extra = '') => `<label>${l}<input name="${k}" value="${esc(v[k] || '')}" autocomplete="${ac}" required ${extra}>${err[k] && !all ? `<span class="hint bad">${esc(err[k])}</span>` : ''}</label>`;
+  const autre = (v.agence || 'accesud') === 'autre';
+  return `${need('prenom') ? inp('prenom', 'Prénom', 'given-name', 'maxlength="60"') : ''}${need('nom') ? inp('nom', 'Nom', 'family-name', 'maxlength="60"') : ''}
+    ${need('tel') ? inp('tel', 'Téléphone<span class="hint">ex. 06 12 34 56 78</span>', 'tel', 'type="tel" inputmode="tel" maxlength="25"') : ''}
+    ${need('matricule') ? inp('matricule', 'N° d\'intérimaire<span class="hint">Il figure sur vos bulletins de paie et contrats de mission.</span>', 'off', 'maxlength="30" autocapitalize="characters"') : ''}
+    ${need('agence') ? `<label>Agence d'intérim<select name="agence" required>${AGENCES.map(([k, l]) => `<option value="${k}" ${k === (v.agence || 'accesud') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
+    ${need('agence') || need('agenceNom') ? `<label class="agnom" ${autre ? '' : 'hidden'}>Nom de votre agence<input name="agenceNom" value="${esc(v.agenceNom || '')}" maxlength="60" ${autre ? 'required' : ''}>${err.agenceNom && !all ? `<span class="hint bad">${esc(err.agenceNom)}</span>` : ''}</label>` : ''}`;
+}
+/** Lit les champs d'identité présents dans un formulaire et les fusionne avec les valeurs connues. */
+function readIdentity(f, base) {
+  const v = { ...base }; for (const k of ['prenom', 'nom', 'tel', 'matricule', 'agence', 'agenceNom']) if (f.elements[k]) v[k] = tidy(f.elements[k].value);
+  if (v.agence !== 'autre') v.agenceNom = ''; return v;
+}
+V.completer = () => {
+  const v = identity(); const err = identityErrors(v); const miss = Object.keys(err);
+  const known = [['prenom', 'Prénom'], ['nom', 'Nom'], ['tel', 'Téléphone'], ['matricule', 'N° d\'intérimaire']].filter(([k]) => !err[k]).map(([k, l]) => row(l, esc(v[k])));
+  if (!err.agence && !err.agenceNom) known.push(row('Agence', esc(v.agence === 'autre' ? v.agenceNom : (AGENCES.find(([k]) => k === v.agence) || [, v.agence])[1])));
+  return `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1></div>
+  <form class="card" id="f-ident"><h3>Complétez votre profil</h3>
+    <p class="small">Nom, prénom, téléphone, n° d'intérimaire et agence sont désormais obligatoires pour utiliser Mes heures. Vos heures et vos réglages sont conservés : rien n'est effacé.</p>
+    ${known.length ? `<div>${known.join('')}<p class="small">Déjà renseigné : modifiable ensuite dans Profil.</p></div>` : ''}
+    ${miss.length ? identityFields(v, false, Object.fromEntries(miss.map((k) => [k, k === 'agenceNom' ? err[k] : '']))) : ''}
+    ${S.idMsg ? `<p class="warnt" role="alert">${esc(S.idMsg)}</p>` : ''}
+    <button class="btn big" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Enregistrement…' : miss.length ? 'Enregistrer et continuer' : 'Réessayer'}</button>
+    <p class="small">Pourquoi ces informations ? Elles identifient votre compte auprès du responsable de l'application et figurent sur vos relevés. Seul l'administrateur y a accès, jamais les autres utilisateurs. <a href="#" data-go="confidentialite">Confidentialité</a></p>
+    <button type="button" class="btn line" data-a="logout">Me déconnecter</button></form>`;
 };
 V.newpass = () => `<form class="card" id="f-newpass" style="margin-top:24px"><h3>Nouveau mot de passe</h3>
   <p class="small">Lien de confirmation reçu par e-mail : choisissez votre nouveau mot de passe (8 caractères minimum).</p>
@@ -1925,9 +2139,9 @@ V.accueil = () => {
   </div>
   <form class="card" id="f-start">
     <h3>Pour commencer</h3>
-    <label><span>Votre prénom <span class="opt">(facultatif)</span></span><input name="name" autocomplete="given-name"></label>
+    <label>Votre prénom<input name="name" autocomplete="given-name" required value="${esc(identity(null).prenom)}"></label>
     <label>Votre taux horaire brut<span class="hint">Il figure sur votre contrat de mission ou votre bulletin.</span><div class="unit"><input name="rate" inputmode="decimal" placeholder="ex. 12,31" required><span>€ / h</span></div></label>
-    <label>Votre agence d'intérim<span class="hint">L'application applique ses règles de paie. Vous pourrez tout ajuster dans Réglages.</span><select name="agency">${agencyOptions('accesud')}</select></label>
+    <label>Votre agence d'intérim<span class="hint">L'application applique ses règles de paie. Vous pourrez tout ajuster dans Réglages.</span><select name="agency">${agencyOptions(AGENCIES[identity(null).agence] ? identity(null).agence : 'accesud')}</select></label>
     <button class="btn big">Commencer</button>
     <p class="small">Vos heures et vos montants restent privés : personne d'autre n'y a accès. Tout se modifie ensuite dans Réglages.</p>
     <p class="small">Le salaire affiché sera une estimation indicative, sans valeur contractuelle : seul votre bulletin de paie fait foi.</p>
@@ -2078,7 +2292,7 @@ V.reglages = () => {
     ${pct('pas', 'Impôt à la source', p.net.withholdingTaxPct, 'Taux indiqué sur votre bulletin (0 si vous ne savez pas).')}</section>
   </fieldset>
   ${lock ? '' : '<p class="small">Les changements s\'appliquent à partir du mois en cours : les mois précédents gardent leurs anciens calculs.</p><button class="btn big">Enregistrer</button><button type="button" class="btn line" data-a="relock">Annuler sans enregistrer</button>'}</form>
-  <section class="card"><h3>Primes et indemnités</h3>
+  <section class="card">${inds.length ? eyeBtn() : ''}<h3>Primes et indemnités</h3>
     <p class="small">Primes prévues par votre contrat de mission (panier, transport, salissure…). N'ajoutez que celles qui figurent sur votre bulletin.</p>
     ${inds.length ? inds.map((i) => `<div class="ln"><div><b>${esc(i.label)}</b><small>${M(i.amountCents)} ${PER[i.per]} · ${i.subjectToContributions ? 'soumise à cotisations' : 'non soumise à cotisations'}${i.inIndemnityBase ? ' · comptée dans IFM et congés payés' : ''}</small></div>${lock ? '' : `<button class="x" data-a="rmind" data-id="${esc(i.id)}" aria-label="Retirer ${esc(i.label)}">✕</button>`}</div>`).join('') : '<p class="small">Aucune prime enregistrée.</p>'}
     ${lock ? '<p class="small">Pour en ajouter ou en retirer : « Modifier ces réglages » plus haut.</p>' : `<form id="f-ind" class="card" style="padding:0;border:0">
@@ -2088,14 +2302,17 @@ V.reglages = () => {
       <label class="check"><input type="checkbox" name="subject" checked> Soumise à cotisations<span class="hint">Décochez pour une indemnité non soumise (ex. certains remboursements de frais) : elle s'ajoute au net.</span></label>
       <label class="check"><input type="checkbox" name="inbase"> Comptée dans l'IFM et les congés payés</label>
       <button class="btn soft">Ajouter cette prime</button></form>`}</section>
-  <section class="card"><h3>Historique des modifications</h3>${hist.length ? `<details><summary class="small">Voir les ${Math.min(30, hist.length)} dernières modifications</summary>${hist.slice(-30).reverse().map((e) => `<div class="ln"><div><b>${esc(e.what)}</b><small>${esc(new Date(e.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}${e.changes?.length ? ' · ' + esc(maskText(e.changes.join(' · '))) : ''}</small></div></div>`).join('')}</details>` : '<p class="small">Aucune modification pour l\'instant.</p>'}
+  <section class="card">${hist.length ? eyeBtn() : ''}<h3>Historique des modifications</h3>${hist.length ? `<details><summary class="small">Voir les ${Math.min(30, hist.length)} dernières modifications</summary>${hist.slice(-30).reverse().map((e) => `<div class="ln"><div><b>${esc(e.what)}</b><small>${esc(new Date(e.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}${e.changes?.length ? ' · ' + esc(maskText(e.changes.join(' · '))) : ''}</small></div></div>`).join('')}</details>` : '<p class="small">Aucune modification pour l\'instant.</p>'}
     <p class="small">Chaque changement vaut à partir de sa date : les mois précédents gardent leurs calculs.</p></section>
   ${u ? `<section class="card"><h3>Annuler ma dernière modification</h3><p class="small">${esc(u.what)} le ${esc(new Date(u.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}. Vous pouvez revenir aux réglages d'avant.</p><button class="btn soft" data-a="undo">Revenir comme avant</button></section>` : ''}
-  <section class="card"><h3>Masquer mes montants</h3><p class="small">L'œil ${EYE_OFF.replace('<svg', '<svg class="inl"')} à côté du salaire masque tous les montants (salaire, primes, taux, historique) ; vos heures restent visibles. Les calculs et les exports ne changent pas.</p>
+  <section class="card">${eyeBtn()}<h3>Masquer mes montants</h3><p class="small">L'œil ${EYE_OFF.replace('<svg', '<svg class="inl"')} à côté du salaire masque tous les montants (salaire, primes, taux, historique) ; vos heures restent visibles. Les calculs et les exports ne changent pas.</p>
     <label>À l'ouverture de l'application<select id="privpref"><option value="masque" ${PRIV.pref === 'masque' ? 'selected' : ''}>Toujours masquer les montants (recommandé)</option><option value="dernier" ${PRIV.pref === 'dernier' ? 'selected' : ''}>Garder mon dernier choix</option></select></label></section>
   <button class="btn line" data-go="confidentialite">Confidentialité et données personnelles</button>
   ${on('partage') ? `<section class="card"><h3>Partager l'application</h3><p class="small">Envoyez votre lien personnel à un collègue : il installe l'application et démarre avec un calendrier vide. Le lien permet seulement de compter les inscriptions qu'il apporte.</p>
-    <p><b>${esc(myLink())}</b></p>${S.reg?.code ? `<p class="small">Inscriptions grâce à votre lien : <b>${S.reg.referrals || 0}</b></p>` : ''}<button class="btn soft" data-a="share">Partager le lien</button></section>` : ''}`;
+    <p><b>${esc(myLink())}</b></p>${S.reg?.code ? `<p class="small">Inscriptions grâce à votre lien : <b>${S.reg.referrals || 0}</b></p>` : ''}<button class="btn soft" data-a="share">Partager le lien</button></section>` : ''}
+  ${lockSection()}
+  ${S.isAdmin ? `<section class="card adm"><h3>Administration</h3><p class="small">Réservé à votre compte administrateur : le serveur vérifie vos droits à chaque action. Le centre s'ouvre avec votre connexion actuelle (la double authentification reste demandée si elle est activée). Il reste aussi accessible à son adresse indépendante, même pendant une maintenance.</p>
+    <a class="btn soft" href="admin/?depuis=app" data-adm="1">Ouvrir l'administration</a></section>` : ''}`;
 };
 
 /* ====================== Mon profil ====================== */
@@ -2104,10 +2321,13 @@ const profVal = (k) => (k === 'name' ? D().name : (D().profile || {})[k]) || '';
 V.profil = () => {
   const p = current(); const rel = reliabilityOf(p);
   const info = S.profEdit
-    ? `<form class="card" id="f-profil"><h3>Mes informations</h3><p class="small">Ajoutez, corrigez ou retirez (✕) ce que vous voulez. Tout est facultatif. Prénom, nom et téléphone sont aussi visibles par l'administrateur de l'application (registre des comptes) ; le métier et le n° d'intérimaire restent sur votre compte.</p>
-      ${PROFILE.map(([k, l, ac, ph]) => `<label>${l}<div class="fx"><input name="${k}" value="${esc(profVal(k))}" autocomplete="${ac}" placeholder="${esc(ph)}" ${k === 'tel' ? 'type="tel" inputmode="tel"' : ''}><button type="button" class="x" data-a="clearf" aria-label="Retirer : ${l}">✕</button></div></label>`).join('')}
+    ? `<form class="card" id="f-profil"><h3>Mes informations</h3><p class="small">Prénom, nom, téléphone et n° d'intérimaire sont obligatoires ; le métier est facultatif. Ils sont aussi visibles par l'administrateur de l'application (registre des comptes), avec votre agence.</p>
+      ${PROFILE.map(([k, l, ac, ph]) => k === 'metier' ? `<label>${l} <span class="opt">(facultatif)</span><div class="fx"><input name="${k}" value="${esc(profVal(k))}" autocomplete="${ac}" placeholder="${esc(ph)}"><button type="button" class="x" data-a="clearf" aria-label="Retirer : ${l}">✕</button></div></label>`
+        : `<label>${l}<input name="${k}" value="${esc(profVal(k))}" autocomplete="${ac}" placeholder="${esc(ph)}" required ${k === 'tel' ? 'type="tel" inputmode="tel"' : ''}></label>`).join('')}
+      ${D().agency === 'autre' ? `<label>Nom de votre agence<input name="agenceNom" value="${esc(identity().agenceNom)}" maxlength="60" required></label>` : ''}
       <button class="btn big">Enregistrer</button><button type="button" class="btn line" data-a="profcancel">Annuler</button></form>`
-    : `<section class="card"><h3>Mes informations</h3>${PROFILE.map(([k, l]) => row(l, profVal(k) ? esc(profVal(k)) : '<span class="opt">non renseigné</span>')).join('')}
+    : `<section class="card"><h3>Mes informations</h3>${PROFILE.map(([k, l]) => row(l, profVal(k) ? esc(profVal(k)) : '<span class="opt">non renseigné</span>')).join('')}${D().agency === 'autre' ? row('Nom de l\'agence', esc(identity().agenceNom) || '<span class="opt">non renseigné</span>') : ''}
+      ${D().identitePending ? '<p class="small warnt">Dernière modification pas encore reçue par le serveur : nouvel essai automatique.</p>' : ''}
       <p class="small">Votre nom et votre n° d'intérimaire apparaissent sur les relevés d'heures téléchargés.</p><button class="btn soft" data-a="profedit">Ajouter ou modifier</button></section>`;
   const acc = !store.user ? '<p class="small">Compte indisponible pour le moment (connexion ?).</p>'
     : S.acc === 'email' ? `<form id="f-email" class="card" style="padding:0;border:0"><label>Nouvel e-mail<input name="email" type="email" autocomplete="email" required></label><label>Mot de passe actuel<span class="hint">Pour vérifier que c'est bien vous.</span><input name="pw" type="password" autocomplete="current-password" required></label><button class="btn">Changer mon e-mail</button><button type="button" class="btn line" data-a="acc" data-v="">Annuler</button></form>`
@@ -2118,8 +2338,8 @@ V.profil = () => {
     <label>Agence d'intérim<select id="agency-sel">${agencyOptions(D().agency || 'autre')}</select></label>
     <p>${badge(rel)}</p><p class="small">En changeant d'agence, vos heures sont conservées et vos estimations sont recalculées avec les règles de la nouvelle agence.</p>
     <button class="btn soft" data-a="changeagency">Changer d'agence</button></section>
-  <form class="card" id="f-rate"><h3>Mon taux horaire</h3><p class="small">Il figure sur votre contrat de mission ou votre bulletin. Nouvelle mission avec un autre taux ? Indiquez la date de début.</p>
-    ${S.hide ? `${row('Taux horaire brut', M(p.hourlyRateCents))}<p class="small">Montants masqués : touchez l'œil pour voir et changer votre taux.</p>${eyeBtn()}` : `<label>Taux horaire brut<div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label>`}
+  <form class="card" id="f-rate">${eyeBtn()}<h3>Mon taux horaire</h3><p class="small">Il figure sur votre contrat de mission ou votre bulletin. Nouvelle mission avec un autre taux ? Indiquez la date de début.</p>
+    ${S.hide ? `${row('Taux horaire brut', M(p.hourlyRateCents))}<p class="small">Montants masqués : touchez l'œil pour voir et changer votre taux.</p>` : `<label>Taux horaire brut<div class="unit"><input name="rate" inputmode="decimal" value="${fr((p.hourlyRateCents / 100).toFixed(2))}"><span>€ / h</span></div></label>`}
     <fieldset class="scope" ${S.hide ? 'hidden' : ''}><legend>Appliquer à</legend>
       <label class="check"><input type="radio" name="rscope" value="all" checked> Tous mes mois<span class="hint">Pour corriger un taux mal saisi : tout est recalculé.</span></label>
       <label class="check"><input type="radio" name="rscope" value="from"> À partir du :<span class="hint">Nouvelle mission avec un autre taux : les jours d'avant gardent l'ancien.</span></label>
@@ -2147,9 +2367,10 @@ const PRIVACY = {
   regionServeur: 'Londres, Royaume-Uni (eu-west-2)', // région de stockage choisie dans Supabase (Project Settings → General), ex. « Europe (Paris) »
   baseLegale: 'exécution du service demandé par l\'utilisateur, qui crée son compte volontairement pour suivre ses propres heures', // décision du responsable, ex. « exécution du service demandé par l'utilisateur »
   dureeInactifs: 'supprimés après 2 ans sans aucune connexion, après un e-mail d\'avertissement', // durée de conservation des comptes inactifs, si le responsable en fixe une (sinon : jusqu'à suppression)
-  majLe: '8 décembre 2026',
+  majLe: '8 décembre 2026 (version 22)',
   dureeStats: '',         // durée de conservation de l'historique d'activité (jours d'utilisation) : décision du responsable
   baseStats: '',          // base légale des statistiques et du parrainage : décision du responsable (ex. intérêt légitime)
+  baseIdentite: '',       // base légale des 5 informations obligatoires (nom, prénom, téléphone, n° d'intérimaire, agence) : décision du responsable
 };
 /** Mise en garde sur l'estimation du salaire (affichée dans Mon salaire, la page Confidentialité et les exports). */
 const AVERTISSEMENT = 'Les montants affichés sont une estimation indicative, calculée automatiquement à partir des horaires et des paramètres saisis par l\'utilisateur. Ils ne constituent ni une promesse de rémunération, ni un engagement de l\'éditeur de l\'application, de l\'agence d\'intérim ou de l\'employeur, et n\'ont aucune valeur contractuelle. Des écarts avec la paie réellement versée peuvent exister, notamment en raison des règles propres à l\'agence ou à l\'entreprise, des conventions collectives, des primes, absences, cotisations, régularisations et arrondis, ou d\'erreurs de saisie. Seuls le bulletin de paie et le contrat de mission font foi. En cas de doute, adressez-vous à votre agence. L\'éditeur ne peut être tenu responsable des décisions prises sur la seule base de ces estimations.';
@@ -2162,14 +2383,16 @@ V.confidentialite = () => {
     <li><b>Votre adresse e-mail et votre mot de passe</b> : pour votre compte. Le mot de passe est chiffré par le service de connexion : personne ne peut le lire, pas même le responsable.</li>
     <li><b>Vos horaires</b> : dates, heures de début et de fin, pauses, notes que vous écrivez.</li>
     <li><b>Vos réglages de paie</b> : agence, taux horaire, majorations, primes, taux de cotisations et d'impôt que vous saisissez, montants reçus que vous indiquez pour comparer, et l'historique de vos modifications.</li>
-    <li><b>Votre profil, s'il est rempli</b> : prénom, nom, métier, téléphone, n° d'intérimaire. Tout est facultatif.</li>
-    <li><b>Le registre des comptes</b> : e-mail, prénom, nom et téléphone (seulement s'ils sont remplis dans Profil), date d'inscription, statut du compte (actif ou suspendu), dates de première et dernière utilisation, de dernière connexion et de dernier enregistrement, agence choisie, version de l'application, type d'appareil (Android, iPhone ou navigateur) et version du système.</li>
+    <li><b>Votre identité, obligatoire</b> : nom, prénom, numéro de téléphone, numéro d'intérimaire et agence d'intérim (avec son nom si vous choisissez « Autre agence »). Ces cinq informations sont demandées à l'inscription, ou à la prochaine ouverture pour les comptes créés avant. Le métier reste facultatif.</li>
+    <li><b>Le registre des comptes</b> : e-mail, nom, prénom, téléphone, n° d'intérimaire, agence, date à laquelle le profil a été complété, date d'inscription, statut du compte (actif ou suspendu), dates de première et dernière utilisation, de dernière connexion et de dernier enregistrement, agence choisie, version de l'application, type d'appareil (Android, iPhone ou navigateur) et version du système.</li>
     <li><b>L'activité</b> : pour chaque jour d'utilisation, le nombre d'ouvertures de l'application et d'enregistrements. Jamais le contenu de vos heures ni vos montants.</li>
     <li><b>Le parrainage</b> : votre code de lien personnel, le compte qui vous a invité s'il y en a un, et le nombre de visites de votre lien. Un visiteur est compté grâce à un numéro tiré au hasard sur son téléphone, sans aucune donnée personnelle.</li></ul>
+    <p><b>Verrouillage par le téléphone (facultatif)</b> : si vous l'activez, le compte garde seulement l'information « verrouillage activé ». Le téléphone garde un identifiant de clé et une clé publique pour vérifier sa réponse. <b>Aucune image du visage, aucune empreinte, aucun modèle biométrique</b> n'est lu, enregistré ou transmis par Mes heures : la reconnaissance est faite uniquement par le système du téléphone (Android ou Apple), qui répond « reconnu » ou « refusé ».</p>
     <p class="small">Rien d'autre : pas de localisation, pas de contacts, pas de publicité, pas de traceur publicitaire. Les partages privés (bouche-à-oreille, lien général copié) ne sont pas détectés.</p>`)}
   ${sec('Pourquoi', `<p>Votre e-mail sert uniquement à vous connecter et à retrouver votre historique après une réinstallation ou un changement de téléphone, et à recevoir le lien « mot de passe oublié ».</p>
     <p>Vos horaires servent à compter vos heures (jour, semaine, mois, nuit, dimanche, fériés) et à produire vos relevés d'heures.</p>
     <p>Vos données de paie servent uniquement à <b>estimer</b> votre salaire, sur votre téléphone. Elles ne sont transmises à aucune agence ni à aucun employeur, et ne sont pas utilisées pour autre chose. Seul votre bulletin de paie fait foi.</p>
+    <p>Les cinq informations d'identité sont <b>obligatoires</b> parce qu'elles servent à savoir qui utilise le service (registre des comptes tenu par le responsable), à vous identifier sans confusion entre collègues d'une même agence, à vous joindre en cas de problème sur votre compte, et à figurer sur vos relevés d'heures téléchargés (nom et n° d'intérimaire). Votre numéro de téléphone n'est jamais utilisé pour de la prospection ou de la publicité, ni transmis à une agence, un employeur ou quiconque. Base légale de ces informations : ${todo(PRIVACY.baseIdentite, 'base légale à confirmer par le responsable')}.</p>
     <p>Le registre des comptes sert à gérer le service : savoir qui est inscrit, suspendre un compte en cas d'abus, répondre à vos demandes. L'activité et le parrainage servent à mesurer, sous forme de chiffres d'ensemble, combien de personnes utilisent et partagent l'application. Vos coordonnées ne sont jamais utilisées à des fins commerciales ni transmises à quiconque.</p>
     <p class="small">Base légale : vous utilisez l'application volontairement, pour votre propre usage ; elle ne peut pas fonctionner sans ces données. Base légale retenue : ${todo(PRIVACY.baseLegale, 'base légale à confirmer par le responsable')}. Statistiques et parrainage : ${todo(PRIVACY.baseStats, 'base légale à décider par le responsable')}.</p>`)}
   ${sec('Estimation du salaire : avertissement', `<p>${esc(AVERTISSEMENT)}</p>`)}
@@ -2180,13 +2403,13 @@ V.confidentialite = () => {
   ${sec('Qui peut voir vos informations', `<p><b>Vos heures et vos montants : vous seul</b>, une fois connecté. Le serveur vérifie à chaque demande que la ligne de données appartient bien au compte connecté : un collègue ne peut ni lire ni modifier vos données, même avec l'application.</p>
     <p><b>Le registre, l'activité et le parrainage</b> sont visibles par le responsable de l'application dans un espace d'administration protégé (compte administrateur vérifié par le serveur, double authentification possible). Il y voit aussi le nombre de journées enregistrées, jamais leur contenu.</p>
     <p>Le responsable, en tant qu'administrateur du serveur, a techniquement accès à la base. Il s'engage à ne pas consulter vos heures, sauf à votre demande, par exemple pour vous aider à récupérer vos données. Chaque action d'administration est inscrite dans un journal.</p>`)}
-  ${sec('Comment elles sont protégées', `<ul class="plain"><li>Connexion chiffrée (HTTPS) entre votre téléphone et le serveur.</li><li>Mot de passe de 8 caractères minimum, jamais stocké en clair.</li><li>Votre mot de passe actuel est demandé pour changer d'e-mail ou de mot de passe.</li><li>Chaque compte n'accède qu'à ses propres données (règles de sécurité du serveur).</li></ul>`)}
-  ${sec('Combien de temps', `<p>Vos données sont gardées <b>tant que votre compte existe</b>. Si vous supprimez votre compte, votre compte et vos données sont effacés de la base en ligne au moment de la suppression, puis de ce téléphone.</p>
+  ${sec('Comment elles sont protégées', `<ul class="plain"><li>Connexion chiffrée (HTTPS) entre votre téléphone et le serveur.</li><li>Mot de passe de 8 caractères minimum, jamais stocké en clair.</li><li>Votre mot de passe actuel est demandé pour changer d'e-mail ; un nouveau mot de passe se choisit par un lien envoyé à votre e-mail.</li><li>Verrouillage facultatif de l'application par l'empreinte, le visage ou le code du téléphone (Réglages → Sécurité et déverrouillage).</li><li>Chaque compte n'accède qu'à ses propres données (règles de sécurité du serveur).</li></ul>`)}
+  ${sec('Combien de temps', `<p>Vos données, y compris vos informations d'identité, sont gardées <b>tant que votre compte existe</b>. Si vous supprimez votre compte, votre compte et vos données sont effacés de la base en ligne au moment de la suppression, puis de ce téléphone.</p>
     <p>Historique d'activité (jours d'utilisation) : ${todo(PRIVACY.dureeStats, 'durée de conservation à décider par le responsable')}. Les comptes supprimés ne laissent qu'un compteur anonyme par mois.</p>
     <p class="small">Limites : l'hébergeur peut garder quelques jours des journaux techniques (par exemple l'adresse e-mail dans les journaux de connexion), selon sa propre politique. Une copie de secours que vous avez téléchargée, ou les données d'un autre téléphone resté hors connexion, ne peuvent pas être effacées à distance.</p>
     <p class="small">Le plan gratuit de l'hébergeur ne propose pas de sauvegardes téléchargeables par le responsable ; s'il existe des copies techniques chez l'hébergeur, elles relèvent de sa propre politique. Les « copies de secours » que vous téléchargez restent sur votre téléphone : vous seul pouvez les supprimer. Comptes inactifs : ${todo(PRIVACY.dureeInactifs, 'durée de conservation à décider par le responsable')}.</p>`)}
   ${sec('Vos droits', `<p>Vous pouvez à tout moment :</p><ul class="plain">
-    <li><b>Consulter et corriger</b> vos informations : onglets Profil et Réglages.</li>
+    <li><b>Consulter et corriger</b> vos informations : onglets Profil et Réglages. Une correction de votre nom, prénom, téléphone, n° d'intérimaire ou agence met aussi à jour le registre des comptes.</li>
     <li><b>Récupérer</b> toutes vos données dans un fichier : Profil → Copie de secours → Sauvegarder.</li>
     <li><b>Tout effacer</b> en gardant votre compte : Profil → Supprimer → Effacer toutes mes journées et réglages.</li>
     <li><b>Supprimer votre compte</b> : Profil → Supprimer → Supprimer mon compte. Écrivez SUPPRIMER pour confirmer. C'est immédiat et définitif.</li>
@@ -2387,11 +2610,16 @@ const TITLES = { coller: 'Coller mon planning', jour: 'Mes heures du jour', rele
 function render() {
   if (sb && !store.user && S.view !== 'newpass') S.view = 'compte';
   else if (S.view === 'compte' || (!D() && S.view !== 'newpass')) S.view = D() ? 'mois' : 'accueil';
-  if (NOHIST.has(S.view)) { NAV.stack = []; S.sel = null; } // écran de connexion : plus d'écran précédent
+  if (NOHIST.has(S.view)) { NAV.stack = []; S.sel = null; NAV.guards = NAV.guards.filter((g) => g === 'modal'); unwindTo(NAV.guards.length); } // écran de connexion : plus d'écran précédent
   const lock = inMaintenance() ? 'maintenance' : store.user && S.reg?.status === 'suspendu' ? 'suspendu' : store.user && !D() && !on('synchronisation') ? 'attente' : null;
   if (lock) {
     $('#main').innerHTML = V[lock](); $('#tabs').innerHTML = ''; $('#top').hidden = true; $('#top').innerHTML = '';
     document.body.dataset.view = lock; document.body.classList.remove('selmode'); return;
+  }
+  if (sb && store.user && D() && !identityOk() && !S.idServerMissing && !['completer', 'newpass', 'confidentialite'].includes(S.view)) { S.view = 'completer'; NAV.stack = []; }
+  if (S.view === 'completer' && !S.idTried && !S.busy && D() && !Object.keys(identityErrors(identity())).length) { // tout est déjà saisi : envoi automatique, sans attendre un appui
+    S.idTried = true; S.busy = true;
+    saveIdentity().then((r) => { S.busy = false; if (r.ok) go('mois'); else if (r.missing) { S.idServerMissing = true; D().identitePending = true; save(); go('mois'); } else { S.idMsg = r.msg; render(); } });
   }
   const fk = viewFeature(S.view);
   $('#main').innerHTML = fk && !on(fk) ? offCard(fk) + (S.view !== 'mois' ? '<button class="btn line" data-a="back">Retour</button>' : '') : V[S.view]();
@@ -2402,20 +2630,27 @@ function render() {
   document.body.dataset.view = S.view; document.body.classList.toggle('selmode', !!(S.sel && S.view === 'mois'));
   S.formDirty = false;
   syncBadge();
+  const wantSel = !!(S.sel && S.view === 'mois'), hasSel = NAV.guards.includes('sel'); // mode sélection : Retour le quitte
+  if (wantSel && !hasSel) guardOn('sel'); else if (!wantSel && hasSel) guardOff('sel');
 }
 /* Navigation : chaque écran ouvert ajoute une entrée à l'historique du téléphone, pour que la touche ou le geste
    Retour (Android) et le balayage arrière (iPhone, dans Safari) reviennent à l'écran précédent. */
-const NAV = { stack: [], ready: false, busy: false, exiting: false };
-const NOHIST = new Set(['compte', 'accueil', 'newpass']);
-function initNav() { try { history.replaceState({ mh: 0 }, ''); history.pushState({ mh: 1 }, ''); NAV.ready = true; } catch (e) {} }
+const NAV = { stack: [], ready: false, busy: false, idx: 0, guards: [], unwind: 0, queue: [] };
+const NOHIST = new Set(['compte', 'accueil', 'newpass', 'completer', 'verrou']);
+/* L'écran principal (calendrier) est la première entrée de l'historique : depuis lui, Retour quitte l'application
+   en un seul appui (comportement normal d'Android). Fenêtres et mode sélection ajoutent une entrée provisoire,
+   retirée sans effet visible quand on les ferme par un bouton. */
+function hpush(st) { if (NAV.unwind) NAV.queue.push(st); else history.pushState(st, ''); }
+function navPush() { NAV.idx++; hpush({ mh: 2, i: NAV.idx }); }
+function unwindTo(n) { const d = NAV.idx - n; if (!NAV.ready || d <= 0) return; NAV.idx = n; NAV.unwind++; history.go(-d); }
+function guardOn(type) { if (!NAV.ready) return; NAV.guards.push(type); navPush(); }
+function guardOff(type) { const k = NAV.guards.lastIndexOf(type); if (k < 0) return; NAV.guards.splice(k, 1); unwindTo(NAV.idx - 1); }
+function initNav() { try { history.replaceState({ mh: 0, i: 0 }, ''); NAV.ready = true; } catch (e) {} }
 function go(v, how) {
   if (v !== S.view) {
     S.unlock = false; S.profEdit = false; S.acc = null;
-    if (NOHIST.has(v)) NAV.stack = [];
-    else if (!how && NAV.ready && !NOHIST.has(S.view)) {
-      if (history.state?.mh === 0) history.pushState({ mh: 1 }, '');
-      NAV.stack.push(S.view); if (NAV.stack.length > 60) NAV.stack.shift(); history.pushState({ mh: 2 }, '');
-    }
+    if (NOHIST.has(v)) { NAV.stack = []; NAV.guards = []; unwindTo(0); }
+    else if (!how && NAV.ready && !NOHIST.has(S.view)) { NAV.stack.push(S.view); if (NAV.stack.length > 60) NAV.stack.shift(); navPush(); }
   }
   S.view = v; window.scrollTo(0, 0); render();
 }
@@ -2432,27 +2667,26 @@ function isDirty() {
   if (S.view === 'coller') return !!(S.draft || $('#plan')?.value.trim());
   return !!S.formDirty;
 }
-window.addEventListener('popstate', async () => {
-  if (NAV.exiting) return;
-  const again = () => history.pushState({ mh: 2 }, '');
-  if (NAV.busy) { again(); return; }
-  if (MODAL.cancel) { again(); MODAL.cancel(); return; }         // Retour ferme d'abord la fenêtre ouverte
-  if (S.sel && S.view === 'mois') { again(); S.sel = null; render(); return; } // puis quitte le mode sélection du calendrier
+window.addEventListener('popstate', async (e) => {
+  if (NAV.unwind) { NAV.unwind--; if (!NAV.unwind) { const q = NAV.queue; NAV.queue = []; q.forEach((st) => history.pushState(st, '')); } return; }
+  NAV.idx = e.state?.i ?? 0;
+  if (NAV.guards.length) {                                       // Retour ferme d'abord la fenêtre ouverte, puis le mode sélection
+    const g = NAV.guards.pop();
+    if (g === 'modal' && MODAL.cancel) MODAL.cancel(); else if (g === 'sel') { S.sel = null; render(); }
+    return;
+  }
+  if (NAV.busy) { navPush(); return; }
   if (isDirty()) {                                               // ne perd pas une saisie sans prévenir
-    again(); NAV.busy = true;
+    navPush(); NAV.busy = true;
     const ok = await ask('Quitter sans enregistrer ?', 'Les informations que vous venez de saisir sur cette page ne seront pas enregistrées.', 'Quitter sans enregistrer', false, { cancel: 'Rester sur la page' });
     NAV.busy = false; if (ok) leave(); return;
   }
   if (NAV.stack.length) { S.editOrig = null; go(NAV.stack.pop(), 'pop'); return; }
-  // Écran principal : on demande avant de quitter.
-  NAV.busy = true;
-  const quit = await ask('Voulez-vous quitter MES HEURES ?', '', 'Quitter', false, { cancel: 'Rester dans l\'application' });
-  NAV.busy = false;
-  if (!quit) { history.pushState({ mh: 1 }, ''); return; }
-  NAV.exiting = true; try { window.close(); } catch (e) {}
-  history.back();
-  setTimeout(() => { if (document.visibilityState === 'visible') { NAV.exiting = false; toast('Appuyez encore une fois sur Retour pour fermer l\'application.'); } }, 500);
+  // Écran principal : rien à faire, Retour suivant = sortie (gérée par le téléphone).
 });
+// Avant que l'application passe en arrière-plan ou se ferme : envoi des dernières saisies (elles restent aussi sur le téléphone).
+window.addEventListener('pagehide', () => { try { if (store.user && store.data?.dirty) store.push(); } catch (e) {} });
+
 document.addEventListener('input', (ev) => { if (ev.target.closest('#main form') && S.view !== 'jour') S.formDirty = true; });
 function readDay() { const f = $('#f-day'); if (!f) return; Object.assign(S.edit, { date: f.date.value, start: f.start.value, end: f.end.value, pause: parseHours(f.pause.value) ?? S.edit.pause, note: f.note.value, when: f.querySelector('[name=when]:checked')?.value || S.edit.when || null }); if (parseHours(f.pause.value) === null) toast('Pause : écrivez par exemple 1 ou 1h30.', true); }
 
@@ -2537,7 +2771,7 @@ document.addEventListener('click', (ev) => {
       keepUndo(`Agence : ${was.name} → ${ag.name}`, [onlyFrom ? scopeText('from') : 'tous les mois recalculés', 'taux horaire, primes et impôt à la source conservés']);
       if (onlyFrom) { const p = clone(current()); applyRules(p, k); addVersion(p); }
       else for (const v of D().params) applyRules(v, k);
-      D().agency = k; save(); toast(`Agence ${ag.name} enregistrée : estimations recalculées.`); render();
+      D().agency = k; save(); toast(`Agence ${ag.name} enregistrée : estimations recalculées.`); render(); syncRegistry();
     },
     rmind: async () => {
       const o = current(); const ind = (o.indemnities || []).find((i) => i.id === ds.id); if (!ind) return;
@@ -2607,13 +2841,29 @@ document.addEventListener('click', (ev) => {
       await store.flush();
       if (store.data?.dirty && !(await ask('Se déconnecter ?', 'Vos dernières données ne sont pas encore dans votre compte' + (store.err ? ` (${store.err})` : '') + '. Elles restent gardées sur ce téléphone et seront envoyées quand vous vous reconnecterez avec le même e-mail.', 'Me déconnecter'))) return;
       try { await sb.auth.signOut(); } catch (e) {}
-      store.forget(); S.authMode = 'login'; S.view = 'compte'; render();
+      store.forget(); S.isAdmin = false; S.authMode = 'login'; S.view = 'compte'; render();
+    },
+    lockon: async () => {
+      if (!LOCK.avail) { toast('Déverrouillage biométrique non disponible sur ce téléphone.', true); return; }
+      const delay = +($('#lockdelay')?.value ?? 60);
+      if (!(await ask('Activer le verrouillage ?', 'Votre téléphone va vous demander de confirmer avec votre empreinte, votre visage ou son code. Mes heures n\'enregistre aucune donnée biométrique.', 'Continuer'))) return;
+      try { await enableLock(delay); toast('Verrouillage activé. Il sera demandé à la prochaine ouverture.'); render(); }
+      catch (e) { toast(e?.name === 'NotAllowedError' ? 'Activation annulée ou refusée par le téléphone.' : e?.name === 'InvalidStateError' ? 'Ce téléphone a déjà une clé pour Mes heures : réessayez.' : 'Activation impossible sur ce téléphone.', true); }
+    },
+    locktest: async () => { try { toast((await verifyLock()) ? 'Reconnu : le déverrouillage fonctionne.' : 'Non reconnu.', true); } catch (e) { toast('Non reconnu ou annulé.', true); } },
+    lockoff: async () => {
+      if (!(await ask('Désactiver le verrouillage ?', 'Mes heures s\'ouvrira sans demander votre empreinte, votre visage ou votre mot de passe.', 'Désactiver'))) return;
+      let ok = false;
+      if (lockCfg() && LOCK.avail) { try { ok = await verifyLock(); } catch (e) { ok = false; } }
+      else { const pw = await askPassword(); if (pw) { try { const { error } = await sb.auth.signInWithPassword({ email: store.user.email, password: pw }); ok = !error; } catch (e) { ok = false; } } }
+      if (!ok) { toast('Vérification refusée : verrouillage conservé.', true); return; }
+      setLockCfg(null); D().verrou = false; save(); toast('Verrouillage désactivé.'); render();
     },
     delaccount: async () => {
       if (!(await ask('Supprimer votre compte ?', 'Votre compte et tout votre historique seront effacés définitivement, sur ce téléphone et en ligne. Impossible de revenir en arrière.', 'Supprimer', true, { word: 'SUPPRIMER' }))) return;
       try { const { error } = await sb.rpc('delete_my_account'); if (error) throw error; } catch (e) { toast(authError(e), true); return; }
       try { await sb.auth.signOut(); } catch (e) {}
-      store.dropPending(); store.forget(false); toast('Compte supprimé.'); S.view = 'compte'; render();
+      setLockCfg(null); store.dropPending(); store.forget(false); toast('Compte supprimé.'); S.view = 'compte'; render();
     },
     authmode: () => { S.authMode = ds.v; render(); },
     pwmail: async () => {
@@ -2641,13 +2891,20 @@ document.addEventListener('submit', async (ev) => {
   if (f.id === 'f-auth' && S.authMode !== 'signup' && !on('synchronisation')) { toast('Connexion impossible pendant la suspension de la synchronisation : réessayez plus tard.', true); return; }
   if (f.id === 'f-auth') {
     const email = f.email.value.trim(), pw = f.pw.value; S.authEmail = email;
+    let meta = null;
+    if (S.authMode === 'signup') {
+      const v = readIdentity(f, {}); S.su = v; const err = identityErrors(v);
+      if (Object.keys(err).length) { toast(Object.values(err)[0], true); f.elements[Object.keys(err)[0]]?.focus(); return; }
+      meta = { first_name: v.prenom, last_name: v.nom, phone: normPhone(v.tel), interim_number: v.matricule, agency: v.agence, agency_name: v.agence === 'autre' ? v.agenceNom : null };
+    }
     if (pw.length < 8) { toast('Mot de passe : 8 caractères minimum.', true); return; }
     S.busy = true; render();
     try {
       if (S.authMode === 'signup') {
-        const { data, error } = await sb.auth.signUp({ email, password: pw, options: { emailRedirectTo: APP_URL } });
+        const { data, error } = await sb.auth.signUp({ email, password: pw, options: { emailRedirectTo: APP_URL, data: meta } });
         if (error) throw error;
-        if (!data.session) { S.busy = false; S.authMode = 'login'; render(); toast('Compte créé : confirmez votre e-mail avec le lien reçu, puis connectez-vous.'); return; }
+        if (!data.session) { S.busy = false; S.su = null; S.authMode = 'login'; render(); toast('Compte créé : confirmez votre e-mail avec le lien reçu, puis connectez-vous.'); return; }
+        S.su = null;
         store.user = data.session.user;
         let ref = null; try { ref = localStorage.getItem('mes-heures:parrain'); localStorage.removeItem('mes-heures:parrain'); } catch (e) {}
         await track('signup', ref);
@@ -2658,7 +2915,7 @@ document.addEventListener('submit', async (ev) => {
         try { S.reg = JSON.parse(localStorage.getItem('mes-heures:reg:' + store.user.id) || 'null'); } catch (e) {}
         await track('login');
       }
-      await store.pull(); migrate(); syncRegistry(); store.shiftSig = JSON.stringify(D()?.shifts || []);
+      await store.pull(); migrate(); syncRegistry(); checkAdmin(); store.shiftSig = JSON.stringify(D()?.shifts || []);
       S.busy = false; S.view = store.data ? 'mois' : 'accueil'; render();
       if (store.data) toast('Connecté : votre historique est à jour.');
     } catch (e) { S.busy = false; render(); toast(authError(e), true); }
@@ -2671,14 +2928,33 @@ document.addEventListener('submit', async (ev) => {
     catch (e) { toast(authError(e), true); }
     return;
   }
+  if (f.id === 'f-ident') {
+    const v = readIdentity(f, identity()); const err = identityErrors(v);
+    if (Object.keys(err).length) { S.idMsg = Object.values(err)[0]; render(); return; }
+    const d = D(); d.name = v.prenom; d.profile = { ...(d.profile || {}), nom: v.nom, tel: normPhone(v.tel), matricule: v.matricule };
+    if (v.agence === 'autre') d.profile.agenceNom = v.agenceNom; else delete d.profile.agenceNom;
+    if (!AGENCIES[d.agency]) d.agency = v.agence;
+    save();                                                   // gardé sur le téléphone avant tout envoi : rien n'est perdu
+    S.busy = true; S.idMsg = ''; render();
+    const r = await saveIdentity(); S.busy = false;
+    if (r.ok) { S.idMsg = ''; toast('Profil complété. Merci !'); go('mois'); }
+    else if (r.missing) { S.idServerMissing = true; S.idMsg = ''; D().identitePending = true; save(); toast('Informations gardées : elles seront envoyées dès que le serveur sera prêt.'); go('mois'); } // serveur pas encore migré : on ne bloque pas
+    else { S.idMsg = r.msg; render(); }
+    return;
+  }
   if (f.id === 'f-start') {
     const cents = Math.round(num(f.rate.value) * 100);
     if (!(cents > 0)) { toast('Indiquez votre taux horaire, ex. 12,31.', true); return; }
     const p = defaultPayParams('2000-01-01', cents);
-    store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: true, agency: f.agency.value, rulesV: 9, history: [] };
-    applyAgency(store.data); setTimeout(syncRegistry, 1500);
-    if (!AGENCIES[f.agency.value].rules) toast('Règles de cette agence pas encore vérifiées : montants provisoires. Voir Réglages.', false);
-    save(); go('mois');
+    const m0 = identity(null);
+    const prof = Object.fromEntries(Object.entries({ nom: m0.nom, tel: normPhone(m0.tel) || m0.tel, matricule: m0.matricule, agenceNom: f.agency.value === 'autre' ? m0.agenceNom : '' }).filter(([, v]) => v));
+    store.data = { name: tidy(f.elements.name.value), profile: prof, params: [p], shifts: [], slips: {}, interim: true, agency: f.agency.value, rulesV: 9, history: [] };
+    applyAgency(store.data);
+    save();
+    if (identityOk() || Object.keys(identityErrors(identity())).length) { go('mois'); return; }
+    S.busy = true; render(); const r = await saveIdentity(); S.busy = false; S.idMsg = r.ok || r.missing ? '' : r.msg; if (r.missing) { S.idServerMissing = true; D().identitePending = true; save(); }
+    if (r.ok && !AGENCIES[f.agency.value].rules) toast('Règles de cette agence pas encore vérifiées : montants provisoires. Voir Réglages.', false);
+    go('mois');
   }
   if (f.id === 'f-slip') {
     const v = f.paid.value.trim(); const k = `${S.ym.y}-${S.ym.m}`;
@@ -2727,12 +3003,17 @@ document.addEventListener('submit', async (ev) => {
     S.unlock = false; save(); toast('Prime ajoutée.'); render();
   }
   if (f.id === 'f-profil') {
-    const vals = Object.fromEntries(PROFILE.map(([k]) => [k, f.elements[k].value.trim()]));
-    if (vals.tel && !/^\+?[\d .-]{6,20}$/.test(vals.tel)) { toast('Téléphone : chiffres seulement, ex. 06 12 34 56 78.', true); return; }
-    const gone = PROFILE.filter(([k]) => profVal(k) && !vals[k]).map(([, l]) => l);
-    if (gone.length && !(await ask('Retirer ces informations ?', gone.join(', '), 'Retirer'))) return;
-    D().name = vals.name; D().profile = Object.fromEntries(Object.entries(vals).filter(([k, v]) => k !== 'name' && v));
-    S.profEdit = false; save(); toast('Informations enregistrées.'); render(); syncRegistry();
+    const vals = Object.fromEntries(PROFILE.map(([k]) => [k, tidy(f.elements[k].value)]));
+    if (f.elements.agenceNom) vals.agenceNom = tidy(f.elements.agenceNom.value);
+    const v = { ...identity(), prenom: vals.name, nom: vals.nom, tel: vals.tel, matricule: vals.matricule, agenceNom: vals.agenceNom ?? identity().agenceNom };
+    const err = identityErrors(v);
+    if (Object.keys(err).length) { toast(Object.values(err)[0], true); return; }
+    if (vals.metier === '' && profVal('metier') && !(await ask('Retirer cette information ?', 'Métier', 'Retirer'))) return;
+    D().name = v.prenom; vals.tel = normPhone(v.tel); if (D().agency !== 'autre') delete vals.agenceNom;
+    D().profile = Object.fromEntries(Object.entries(vals).filter(([k, x]) => k !== 'name' && x));
+    S.profEdit = false; save(); render();
+    const r = await saveIdentity();
+    if (r.ok) toast('Informations enregistrées.'); else { D().identitePending = true; save(); toast('Enregistré sur ce téléphone ; envoi au serveur dès que la connexion revient.', true); }
   }
   if (f.id === 'f-rate') {
     const o = current(); const raw = f.rate.value.trim(); const cents = Math.round(num(raw) * 100);
@@ -2771,6 +3052,8 @@ document.addEventListener('submit', async (ev) => {
 });
 
 document.addEventListener('change', (ev) => {
+  if (ev.target.name === 'agence') { const l = ev.target.form?.querySelector('.agnom'); if (l) { const autre = ev.target.value === 'autre'; l.hidden = !autre; l.querySelector('input').required = autre; } return; }
+  if (ev.target.id === 'lockdelay') { const c = lockCfg(); if (c) { c.delay = +ev.target.value; setLockCfg(c); toast('Délai de verrouillage enregistré.'); } return; }
   if (ev.target.id === 'privpref') { try { localStorage.setItem(PRIV.k + ':demarrage', ev.target.value); localStorage.setItem(PRIV.k + ':etat', S.hide ? 'masque' : 'visible'); } catch (e) {} toast(ev.target.value === 'masque' ? 'Les montants seront masqués à chaque ouverture.' : 'Votre dernier choix sera gardé.'); return; }
   const el = ev.target; const card = el.closest('[data-k]');
   if (card && S.draft) {
@@ -2935,10 +3218,11 @@ function migrate() {
   await refreshConfig();
   setInterval(refreshConfig, 60000);
   await store.init(); migrate(); store.shiftSig = JSON.stringify(D()?.shifts || []);
-  if (store.user) { try { S.reg = JSON.parse(localStorage.getItem('mes-heures:reg:' + store.user.id) || 'null'); } catch (e) {} track('open').then(syncRegistry); }
+  if (store.user) { try { S.reg = JSON.parse(localStorage.getItem('mes-heures:reg:' + store.user.id) || 'null'); } catch (e) {} track('open').then(syncRegistry); checkAdmin(); }
   initNav();
+  await detectLock(); if (lockWanted() && !recovering) S.locked = true;
   try { if (S.hide && !localStorage.getItem(PRIV.k + ':vu')) { localStorage.setItem(PRIV.k + ':vu', '1'); setTimeout(() => toast('Vos montants salariaux sont masqués. Touchez l\'œil pour les afficher.'), 600); } } catch (e) {}
-  S.view = recovering ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); syncBadge(); S.started = true;
+  S.view = recovering ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); paintLock(); syncBadge(); S.started = true;
   if (store.user && store.data?.dirty) store.push(); })();
 }
 

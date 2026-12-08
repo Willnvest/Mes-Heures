@@ -23,7 +23,7 @@ begin
     raise exception 'ARRÊT : tables de connexion Supabase introuvables. Rien n''a été modifié.';
   end if;
   select string_agg(tablename, ', ') into inconnues from pg_tables where schemaname = 'public' and tablename not in
-    ('user_data', 'sauvegarde_user_data_20261208', 'admins', 'app_config', 'admin_log', 'user_registry', 'stats_comptes_supprimes', 'activity_days', 'link_visits', 'share_events');
+    ('user_data', 'sauvegarde_user_data_20261208', 'sauvegarde_user_registry_v22', 'admins', 'app_config', 'admin_log', 'user_registry', 'stats_comptes_supprimes', 'activity_days', 'link_visits', 'share_events');
   if inconnues is not null then
     raise exception 'ARRÊT : la base contient des tables non prévues (%). Envoyez ce message avant d''aller plus loin. Rien n''a été modifié.', inconnues;
   end if;

@@ -46,3 +46,11 @@ configuration connue est gardée si le serveur ne répond pas.
 
 ## Secours si le centre est inaccessible
 Supabase → SQL Editor : `update public.app_config set maintenance = true where id = 1;` (arrêt) ou `= false` (reprise).
+
+## v22 : informations obligatoires du profil
+1. Supabase → SQL Editor → New query → coller **tout** `serveur/v22-profil.sql` → Run (aucun e-mail à remplacer).
+2. Résultat attendu : `comptes_dans_le_registre` = nombre de comptes, `comptes_sauvegardes` = le même nombre,
+   `profils_complets` = 0 (les comptes se complètent à leur prochaine ouverture).
+3. Retour arrière éventuel : `serveur/v22-retour-arriere.sql` (garde les données saisies).
+Si l'application v22 est publiée avant ce script, personne n'est bloqué : les informations saisies restent sur le
+téléphone et partent automatiquement dès que le script a été lancé.

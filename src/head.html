@@ -118,6 +118,8 @@ label.filebtn{flex-direction:row;align-items:center;justify-content:center;font-
 #modal{position:fixed;inset:0;z-index:10;background:rgb(0 0 0/.45);display:none;align-items:flex-end;justify-content:center}#modal.show{display:flex}
 .sheet{background:var(--card);border-radius:22px 22px 0 0;padding:22px 16px calc(22px + env(safe-area-inset-bottom));width:100%;max-width:600px;display:flex;flex-direction:column;gap:12px}.sheet p{color:var(--mut)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+body.locked>*:not(#lockscreen):not(#toast):not(#modal){display:none!important}#lockscreen{max-width:560px;margin:0 auto;padding:16px}
+.hint.bad{color:var(--red,#e5484d)}.card.adm{border-color:var(--blue)}
 </style>
 </head>
 <body>

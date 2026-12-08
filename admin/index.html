@@ -49,7 +49,7 @@ code{background:var(--card2);padding:2px 6px;border-radius:6px;word-break:break-
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
 </head>
 <body>
-<header id="hdr" hidden><div class="top"><h1>Mes heures · Administration</h1><span id="hstate"></span></div><nav id="nav"></nav></header>
+<header id="hdr" hidden><div class="top"><a id="backapp" href="../" hidden style="color:inherit;text-decoration:none;font-size:22px;padding:0 6px">‹</a><h1>Mes heures · Administration</h1><span id="hstate"></span></div><nav id="nav"></nav></header>
 <main id="main"><div class="card login"><p>Chargement…</p></div></main>
 <div id="modal"></div><div id="toast" role="status" aria-live="polite"></div>
 <script>
@@ -60,7 +60,14 @@ code{background:var(--card2);padding:2px 6px;border-radius:6px;word-break:break-
 const SB_URL = 'https://mrkplkaornwpowbfyhhy.supabase.co';
 const SB_KEY = 'sb_publishable_puRUUzZDzQfINhntLzO5yg_eDUlKa5P';
 const APP_URL = 'https://willnvest.github.io/Mes-Heures/';
-const sb = window.supabase ? window.supabase.createClient(SB_URL, SB_KEY, { auth: { storageKey: 'mes-heures-admin-auth', persistSession: true, autoRefreshToken: true } }) : null;
+/* Deux façons d'entrer : la connexion propre au centre (adresse indépendante), ou la connexion déjà ouverte dans
+   l'application Mes heures sur ce téléphone (même site : rien ne passe dans l'adresse, aucun jeton n'est copié).
+   Dans les deux cas, le serveur vérifie à chaque appel que le compte est administrateur. */
+const APP_KEY = 'sb-mrkplkaornwpowbfyhhy-auth-token';
+const mk = (key) => window.supabase.createClient(SB_URL, SB_KEY, { auth: { storageKey: key, persistSession: true, autoRefreshToken: true, detectSessionInUrl: key === APP_KEY } });
+const OWN = window.supabase ? mk('mes-heures-admin-auth') : null;
+let sb = OWN; let SHARED = false;
+const FROM_APP = /[?&]depuis=app\b/.test(location.search);
 // Fonctionnalités de l'application (mêmes clés que dans l'application). « serveur » : bloquée aussi côté serveur.
 const FEATURES = [
   ['inscription', 'Inscription des nouveaux utilisateurs', 'Bloquée aussi par le serveur : aucun compte ne peut être créé.', true],
@@ -87,6 +94,8 @@ const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const n = (v) => Number(v || 0).toLocaleString('fr-FR');
 const dt = (v) => (v ? new Date(v).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+const AG = { accesud: 'Accesud', adecco: 'Adecco', manpower: 'Manpower', autre: 'Autre' };
+const agName = (r) => (r.agency === 'autre' ? (r.agency_name ? `${r.agency_name} (autre)` : 'Autre agence') : AG[r.agency] || r.agency || '');
 const day = (v) => (v ? new Date(v).toLocaleDateString('fr-FR') : '—');
 const pct = (a, b) => (b ? `${Math.round((a / b) * 1000) / 10} %` : '—');
 let toastT; const toast = (m, bad) => { const t = $('#toast'); t.textContent = m; t.style.background = bad ? 'var(--bad)' : ''; t.className = 'show'; clearTimeout(toastT); toastT = setTimeout(() => (t.className = ''), 4200); };
@@ -110,17 +119,22 @@ const errText = (e) => { const m = String(e?.message || e || ''); if (/Invalid l
 async function boot() {
   if (!sb) { $('#main').innerHTML = '<div class="card login"><h2>Bibliothèque indisponible</h2><p class="small">La bibliothèque de connexion n\'a pas pu être chargée (réseau).</p></div>'; return; }
   const { data } = await sb.auth.getSession();
-  if (data.session) await enter(false); else render();
+  if (data.session) { await enter(false); return; }
+  let appSession = false; try { appSession = !!JSON.parse(localStorage.getItem(APP_KEY) || 'null')?.access_token; } catch (e) {}
+  if (appSession) { sb = mk(APP_KEY); SHARED = true; const s2 = await sb.auth.getSession(); if (s2.data.session) { await enter(true); return; } sb = OWN; SHARED = false; }
+  render();
 }
 async function enter(isLogin) {
   try {
     const aal = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
     if (aal.data && aal.data.nextLevel === 'aal2' && aal.data.currentLevel !== 'aal2') { S.mfaStep = 'challenge'; render(); return; }
     S.me = await rpc('admin_whoami', { p_login: !!isLogin });
-    if (!S.me?.admin) { await sb.auth.signOut(); S.me = null; render(); toast('Ce compte n\'est pas administrateur : accès refusé.', true); return; }
+    if (!S.me?.admin) { await leaveSession(); render(); toast('Ce compte n\'est pas administrateur : accès refusé.', true); return; }
     S.mfaStep = null; await loadStats(); render();
   } catch (e) { S.me = null; render(); toast(errText(e), true); }
 }
+/** Sortie : la connexion propre au centre est fermée ; celle de l'application n'est jamais fermée d'ici. */
+async function leaveSession() { if (SHARED) { sb = OWN; SHARED = false; } else await sb.auth.signOut(); S.me = null; S.mfaStep = null; }
 async function loadStats() { S.stats = await rpc('admin_stats'); }
 function vLogin() {
   if (S.mfaStep === 'challenge') return `<form class="card login" id="f-mfa"><h2>Double authentification</h2><p class="small">Entrez le code à 6 chiffres affiché par votre application d'authentification.</p><label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><button class="btn">Valider</button><button type="button" class="btn line" data-a="logout">Annuler</button></form>`;
@@ -182,12 +196,12 @@ V.fonctions = () => { const c = (S.stats || {}).config || {}; const f = c.flags 
     <button class="btn soft" data-a="allon" ${offs ? '' : 'disabled'}>Tout réactiver</button></section>`; };
 V.users = () => { const q = S.q; const u = S.users; const pages = u ? Math.max(1, Math.ceil(u.total / q.size)) : 1;
   return `<section class="card"><h2>Registre des utilisateurs</h2>
-    <form id="f-search" class="row"><input name="search" placeholder="Nom, prénom, e-mail ou téléphone" value="${esc(q.search)}" style="flex:1 1 220px"><button class="btn">Rechercher</button></form>
-    <div class="row"><select id="q-filter" style="flex:1 1 160px">${[['tous', 'Tous les comptes'], ['actifs', 'Statut actif'], ['suspendus', 'Suspendus'], ['actifs7', 'Actifs sur 7 jours'], ['inactifs30', 'Inactifs depuis 30 jours'], ['nouveaux', 'Nouveaux (7 jours)'], ['parraines', 'Venus par un lien de partage']].map(([v, l]) => `<option value="${v}" ${q.filter === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <select id="q-sort" style="flex:1 1 160px">${[['created_at', 'Date d\'inscription'], ['last_active_at', 'Dernière activité'], ['last_seen_at', 'Dernière utilisation'], ['last_name', 'Nom'], ['first_name', 'Prénom'], ['email', 'E-mail'], ['status', 'Statut']].map(([v, l]) => `<option value="${v}" ${q.sort === v ? 'selected' : ''}>Tri : ${l}</option>`).join('')}</select>
+    <form id="f-search" class="row"><input name="search" placeholder="Nom, prénom, e-mail, téléphone, n° d'intérimaire, agence" value="${esc(q.search)}" style="flex:1 1 220px"><button class="btn">Rechercher</button></form>
+    <div class="row"><select id="q-filter" style="flex:1 1 160px">${[['tous', 'Tous les comptes'], ['actifs', 'Statut actif'], ['suspendus', 'Suspendus'], ['actifs7', 'Actifs sur 7 jours'], ['inactifs30', 'Inactifs depuis 30 jours'], ['nouveaux', 'Nouveaux (7 jours)'], ['parraines', 'Venus par un lien de partage'], ['incomplets', 'Profil incomplet']].map(([v, l]) => `<option value="${v}" ${q.filter === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select id="q-sort" style="flex:1 1 160px">${[['created_at', 'Date d\'inscription'], ['last_active_at', 'Dernière activité'], ['last_seen_at', 'Dernière utilisation'], ['last_name', 'Nom'], ['first_name', 'Prénom'], ['email', 'E-mail'], ['status', 'Statut'], ['interim_number', 'N° d\'intérimaire'], ['agency', 'Agence']].map(([v, l]) => `<option value="${v}" ${q.sort === v ? 'selected' : ''}>Tri : ${l}</option>`).join('')}</select>
       <select id="q-dir" style="flex:0 1 130px"><option value="desc" ${q.dir === 'desc' ? 'selected' : ''}>Décroissant</option><option value="asc" ${q.dir === 'asc' ? 'selected' : ''}>Croissant</option></select></div>
     <p class="small">${u ? `${n(u.total)} compte(s) · page ${q.page} / ${pages}` : 'Chargement…'}</p>
-    <div style="display:flex;flex-direction:column;gap:8px">${u ? u.rows.map((r) => `<div class="user" data-a="fiche" data-id="${esc(r.user_id)}" role="button" tabindex="0"><div><b>${esc([r.first_name, r.last_name].filter(Boolean).join(' ') || '(nom non renseigné)')}</b> <span class="badge ${r.status === 'actif' ? 'ok' : 'bad'}">${esc(r.status)}</span><br><span class="small">${esc(r.email || '')}${r.phone ? ' · ' + esc(r.phone) : ''}</span></div><div class="r">inscrit le ${day(r.created_at)}<br>activité : ${day(r.last_active_at)}</div></div>`).join('') || '<p class="small">Aucun compte ne correspond.</p>' : ''}</div>
+    <div style="display:flex;flex-direction:column;gap:8px">${u ? u.rows.map((r) => `<div class="user" data-a="fiche" data-id="${esc(r.user_id)}" role="button" tabindex="0"><div><b>${esc([r.first_name, r.last_name].filter(Boolean).join(' ') || '(nom non renseigné)')}</b> <span class="badge ${r.status === 'actif' ? 'ok' : 'bad'}">${esc(r.status)}</span>${r.profile_completed_at ? '' : ' <span class="badge warn">profil incomplet</span>'}<br><span class="small">${esc(r.email || '')}${r.phone ? ' · ' + esc(r.phone) : ''}${r.interim_number ? ' · n° ' + esc(r.interim_number) : ''}${agName(r) ? ' · ' + esc(agName(r)) : ''}</span></div><div class="r">inscrit le ${day(r.created_at)}<br>activité : ${day(r.last_active_at)}</div></div>`).join('') || '<p class="small">Aucun compte ne correspond.</p>' : ''}</div>
     <div class="row"><button class="btn line" data-a="pprev" ${q.page > 1 ? '' : 'disabled'}>‹ Précédente</button><button class="btn line" data-a="pnext" ${u && q.page < pages ? '' : 'disabled'}>Suivante ›</button></div></section>
   <section class="card"><h2>Exporter</h2><p class="small">Exporte les comptes correspondant à la recherche et au filtre actuels. Chaque export est inscrit dans le journal. Le fichier contient des données personnelles : à conserver en lieu sûr.</p>
     <div class="row"><button class="btn soft" data-a="csv">Export CSV</button><button class="btn soft" data-a="excel">Export Excel</button></div></section>`; };
@@ -218,14 +232,15 @@ V.journal = () => { const l = S.logs;
 V.params = () => { const me = S.me || {}; const c = (S.stats || {}).config || {};
   return `<section class="card"><h2>Mon accès</h2><p>Connecté : <b>${esc(me.email)}</b></p><p class="small">Double authentification : ${me.mfa ? '<span class="badge ok">activée</span>' : '<span class="badge warn">non activée</span>'}</p>
     ${me.mfa ? '' : `<p class="small">Recommandé : avec une application comme Google Authenticator, un code à 6 chiffres sera demandé en plus du mot de passe. Le serveur refuse alors toute action d'administration sans ce code.</p><button class="btn soft" data-a="mfa">Activer la double authentification</button><div id="mfabox"></div>`}
-    <button class="btn line" data-a="logout">Se déconnecter</button></section>
+    <p class="small">${SHARED ? 'Connexion partagée avec l\'application Mes heures de ce téléphone.' : 'Connexion propre au centre d\'administration.'}</p>
+    <button class="btn line" data-a="logout">${SHARED ? (FROM_APP ? 'Revenir à Mes heures' : 'Fermer l\'administration') : 'Se déconnecter'}</button></section>
   <form class="card" id="f-contact"><h2>Contact de la page Confidentialité</h2><p class="small">Adresse affichée aux utilisateurs pour leurs questions et demandes sur leurs données.</p><label>Adresse de contact<input name="contact" type="email" value="${esc(c.contact || '')}" placeholder="adresse@exemple.fr"></label><button class="btn soft">Enregistrer</button></form>
   <section class="card"><h2>Liens utiles</h2><p><a href="${APP_URL}" target="_blank" rel="noopener">Application Mes heures</a> · <a href="https://supabase.com/dashboard/project/mrkplkaornwpowbfyhhy" target="_blank" rel="noopener">Projet Supabase</a></p>
     <p class="small">Secours si ce centre est inaccessible : Supabase → SQL Editor → <code>update public.app_config set maintenance = true where id = 1;</code> (arrêt) ou <code>… = false …</code> (réactivation).</p></section>`; };
 
 function render() {
   const logged = !!S.me?.admin;
-  $('#hdr').hidden = !logged;
+  $('#hdr').hidden = !logged; const ba = $('#backapp'); if (ba) ba.hidden = !FROM_APP;
   if (!logged) { $('#main').innerHTML = vLogin(); return; }
   const [st, cls] = appState((S.stats || {}).config); $('#hstate').innerHTML = `<span class="status ${cls}">${st}</span>`;
   $('#nav').innerHTML = SECTIONS.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}">${esc(l)}</button>`).join('');
@@ -247,9 +262,9 @@ async function setConfig(maint, message, eta, flags, note) {
 async function allRows() {
   const q = S.q; let page = 1, rows = [], total = 0;
   do { const r = await rpc('admin_users', { p_search: q.search, p_filter: q.filter, p_sort: q.sort, p_dir: q.dir, p_page: page, p_size: 200 }); rows = rows.concat(r.rows); total = r.total; page++; } while (rows.length < total && page < 100);
-  return rows;
+  return rows.map((r) => ({ ...r, agency_label: agName(r) }));
 }
-const COLS = [['user_id', 'Identifiant'], ['last_name', 'Nom'], ['first_name', 'Prénom'], ['email', 'E-mail'], ['phone', 'Téléphone'], ['created_at', 'Inscription'], ['status', 'Statut'], ['last_login_at', 'Dernière connexion'], ['last_active_at', 'Dernière activité'], ['last_seen_at', 'Dernière utilisation'], ['agency', 'Agence'], ['app_version', 'Version'], ['device_type', 'Appareil'], ['os_version', 'Système'], ['referral_code', 'Code de partage'], ['referred_by_code', 'Venu par le code'], ['referrals', 'Inscriptions apportées']];
+const COLS = [['user_id', 'Identifiant'], ['last_name', 'Nom'], ['first_name', 'Prénom'], ['email', 'E-mail'], ['phone', 'Téléphone'], ['interim_number', 'N° d\'intérimaire'], ['agency_label', 'Agence d\'intérim'], ['profile_completed_at', 'Profil complété le'], ['created_at', 'Inscription'], ['status', 'Statut'], ['last_login_at', 'Dernière connexion'], ['last_active_at', 'Dernière activité'], ['last_seen_at', 'Dernière utilisation'], ['app_version', 'Version'], ['device_type', 'Appareil'], ['os_version', 'Système'], ['referral_code', 'Code de partage'], ['referred_by_code', 'Venu par le code'], ['referrals', 'Inscriptions apportées']];
 function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
 function loadXlsx() { return window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload = ok; s.onerror = () => no(new Error('Bibliothèque Excel indisponible (réseau).')); document.head.appendChild(s); }); }
 
@@ -263,7 +278,7 @@ document.addEventListener('click', async (ev) => {
       const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL }); if (error) throw error;
       toast('E-mail envoyé : le lien ouvre l\'application Mes heures pour choisir un nouveau mot de passe, valable aussi ici.'); return;
     }
-    if (a === 'logout') { await sb.auth.signOut(); S.me = null; S.mfaStep = null; render(); return; }
+    if (a === 'logout') { if (SHARED && S.me && FROM_APP) { location.href = '../'; return; } await leaveSession(); render(); return; }
     if (a === 'refresh') { await loadStats(); render(); toast('Chiffres actualisés.'); }
     if (a === 'stop') {
       const c = S.stats.config;
@@ -281,7 +296,7 @@ document.addEventListener('click', async (ev) => {
       const u = await rpc('admin_user', { p_id: b.dataset.id }); if (!u) return;
       sb.rpc('admin_log_event', { p_action: 'consultation_fiche', p_details: { user_id: u.user_id, email: u.email } }).then(() => {}, () => {});
       const row = (l, v) => `<div class="ln"><span class="small">${esc(l)}</span><b style="text-align:right">${v}</b></div>`;
-      const html = `${row('Nom', esc([u.first_name, u.last_name].filter(Boolean).join(' ') || '—'))}${row('E-mail', esc(u.email))}${row('Téléphone', esc(u.phone || '—'))}${row('Statut', `<span class="badge ${u.status === 'actif' ? 'ok' : 'bad'}">${esc(u.status)}</span>`)}${row('Inscription', dt(u.created_at))}${row('Première utilisation', dt(u.first_seen_at))}${row('Dernière connexion', dt(u.last_login_at))}${row('Dernière activité', dt(u.last_active_at))}${row('Dernière utilisation', dt(u.last_seen_at))}${row('Jours actifs (30 j)', n(u.active_days_30))}${row('Journées enregistrées', n(u.shifts))}${row('Agence', esc(u.agency || '—'))}${row('Appareil', esc([u.device_type, u.os_version].filter(Boolean).join(' · ') || '—'))}${row('Version', esc(u.app_version || '—'))}${row('Code de partage', esc(u.referral_code || '—'))}${row('Venu par le code', esc(u.referred_by_code || '—'))}${row('Inscriptions apportées', n((u.referrals || []).length))}`;
+      const html = `${row('Nom', esc([u.first_name, u.last_name].filter(Boolean).join(' ') || '—'))}${row('E-mail', esc(u.email))}${row('Téléphone', esc(u.phone || '—'))}${row('N° d\'intérimaire', esc(u.interim_number || '—'))}${row('Agence d\'intérim', esc(agName(u) || '—'))}${row('Profil complété', u.profile_completed_at ? dt(u.profile_completed_at) : '<span class="badge warn">non</span>')}${row('Statut', `<span class="badge ${u.status === 'actif' ? 'ok' : 'bad'}">${esc(u.status)}</span>`)}${row('Inscription', dt(u.created_at))}${row('Première utilisation', dt(u.first_seen_at))}${row('Dernière connexion', dt(u.last_login_at))}${row('Dernière activité', dt(u.last_active_at))}${row('Dernière utilisation', dt(u.last_seen_at))}${row('Jours actifs (30 j)', n(u.active_days_30))}${row('Journées enregistrées', n(u.shifts))}${row('Appareil', esc([u.device_type, u.os_version].filter(Boolean).join(' · ') || '—'))}${row('Version', esc(u.app_version || '—'))}${row('Code de partage', esc(u.referral_code || '—'))}${row('Venu par le code', esc(u.referred_by_code || '—'))}${row('Inscriptions apportées', n((u.referrals || []).length))}`;
       const susp = u.status === 'actif';
       if (await ask('Fiche utilisateur', html + `<p class="small">${susp ? 'Suspendre bloque l\'utilisation et l\'envoi de données (côté serveur), sans rien supprimer.' : 'Le compte est suspendu.'}</p>`, susp ? 'Suspendre ce compte' : 'Réactiver ce compte', susp)) {
         if (susp && !(await ask('Suspendre ce compte ?', `<p>${esc(u.email)} ne pourra plus utiliser Mes heures. Ses données sont conservées.</p>`, 'Suspendre', true))) return;

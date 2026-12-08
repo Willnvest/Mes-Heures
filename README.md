@@ -7,6 +7,17 @@ Les données restent sur le téléphone. L'application se met à jour automatiqu
 
 
 ## Journal des versions
+- **8 décembre 2026 (4) — v22** :
+  - Administration ouverte depuis Réglages (visible seulement si le serveur confirme le compte administrateur ;
+    session de l'application réutilisée sans jeton dans l'adresse ; l'adresse indépendante `admin/` reste).
+  - Inscription : nom, prénom, téléphone, n° d'intérimaire et agence obligatoires ; les comptes existants les
+    complètent à l'ouverture suivante (rien n'est effacé). Migration `serveur/v22-profil.sql`,
+    retour arrière `serveur/v22-retour-arriere.sql`.
+  - Retour : depuis l'écran principal, un seul appui quitte l'application (plus de question ni de double appui).
+  - Masquage des montants : l'œil est présent sur chaque carte qui affiche des montants (dont le taux horaire du
+    Profil, qui ne pouvait plus être remasqué) ; un seul état global.
+  - Verrouillage facultatif par l'authentification du téléphone (WebAuthn : empreinte, visage ou code, choisi par
+    le téléphone), délais Immédiatement / 1 / 5 / 15 min, secours par mot de passe ; aucune donnée biométrique.
 - **8 décembre 2026 (3)** : centre d'administration indépendant (`admin/`) : registre des comptes, statistiques réelles,
   partage traçable et parrainage, arrêt général et réactivation, 16 interrupteurs par fonctionnalité, journal protégé,
   suspension de compte, double authentification. Migration `serveur/admin.sql` (voir `serveur/ADMIN.md`).
