@@ -1596,7 +1596,7 @@ const authError = (e) => {
 
 /* ====================== Outils ====================== */
 const APP_URL = 'https://willnvest.github.io/Mes-Heures/';
-const APP_VERSION = '2026.12.08-v22';
+const APP_VERSION = '2026.12.08-v23';
 
 /* ====================== Contrôle à distance (centre d'administration) ======================
    La configuration (arrêt général, message, interrupteurs) est lue dans Supabase au démarrage, toutes les minutes
@@ -1731,15 +1731,13 @@ async function checkAdmin() {
   if (!sb || !store.user) { S.isAdmin = false; return; }
   try { const { data, error } = await sb.rpc('admin_whoami', { p_login: false }); const was = !!S.isAdmin; S.isAdmin = !error && data?.listed === true; if (was !== S.isAdmin && S.started && !S.busy && !MODAL.cancel && S.view === 'reglages') render(); } catch (e) { S.isAdmin = false; }
 }
-const myLink = () => (S.reg?.code ? `${APP_URL}?r=${S.reg.code}` : APP_URL);
-/** Lien personnel reçu (?r=CODE) : gardé pour l'inscription, visite comptée une fois par appareil (numéro aléatoire). */
+/** Lien de partage UNIQUE, identique pour tous les comptes (plus de lien personnel ni de parrainage). */
+const SHARE_URL = 'https://willnvest.github.io/Mes-Heures/partage';
+/** Ancien lien personnel (?r=CODE) encore en circulation : ouvert normalement, sans parrainage ni comptage ; le code est retiré de l'adresse. */
 function captureReferral() {
   try {
-    const u = new URL(location.href); const r = (u.searchParams.get('r') || '').toUpperCase();
-    if (!/^[A-Z0-9]{4,12}$/.test(r)) return;
-    localStorage.setItem('mes-heures:parrain', r);
-    let v = localStorage.getItem('mes-heures:visiteur'); if (!v) { v = uuid(); localStorage.setItem('mes-heures:visiteur', v); }
-    if (sb && on('partage')) sb.rpc('track_link_visit', { p_code: r, p_visitor: v }).then(() => {}, () => {});
+    localStorage.removeItem('mes-heures:parrain');
+    const u = new URL(location.href); if (!u.searchParams.has('r')) return;
     u.searchParams.delete('r'); history.replaceState(history.state, '', u.pathname + u.search + u.hash);
   } catch (e) {}
 }
@@ -2308,8 +2306,8 @@ V.reglages = () => {
   <section class="card">${eyeBtn()}<h3>Masquer mes montants</h3><p class="small">L'œil ${EYE_OFF.replace('<svg', '<svg class="inl"')} à côté du salaire masque tous les montants (salaire, primes, taux, historique) ; vos heures restent visibles. Les calculs et les exports ne changent pas.</p>
     <label>À l'ouverture de l'application<select id="privpref"><option value="masque" ${PRIV.pref === 'masque' ? 'selected' : ''}>Toujours masquer les montants (recommandé)</option><option value="dernier" ${PRIV.pref === 'dernier' ? 'selected' : ''}>Garder mon dernier choix</option></select></label></section>
   <button class="btn line" data-go="confidentialite">Confidentialité et données personnelles</button>
-  ${on('partage') ? `<section class="card"><h3>Partager l'application</h3><p class="small">Envoyez votre lien personnel à un collègue : il installe l'application et démarre avec un calendrier vide. Le lien permet seulement de compter les inscriptions qu'il apporte.</p>
-    <p><b>${esc(myLink())}</b></p>${S.reg?.code ? `<p class="small">Inscriptions grâce à votre lien : <b>${S.reg.referrals || 0}</b></p>` : ''}<button class="btn soft" data-a="share">Partager le lien</button></section>` : ''}
+  ${on('partage') ? `<section class="card"><h3>Partager MES HEURES</h3><p class="small">Envoyez l'application à un collègue par SMS, WhatsApp, e-mail… Il l'installe et démarre avec son propre compte et un calendrier vide. Tout le monde partage le même lien.</p>
+    <p><b>${esc(SHARE_URL)}</b></p><button class="btn soft" data-a="share">Partager MES HEURES</button></section>` : ''}
   ${lockSection()}
   ${S.isAdmin ? `<section class="card adm"><h3>Administration</h3><p class="small">Réservé à votre compte administrateur : le serveur vérifie vos droits à chaque action. Le centre s'ouvre avec votre connexion actuelle (la double authentification reste demandée si elle est activée). Il reste aussi accessible à son adresse indépendante, même pendant une maintenance.</p>
     <a class="btn soft" href="admin/?depuis=app" data-adm="1">Ouvrir l'administration</a></section>` : ''}`;
@@ -2386,7 +2384,7 @@ V.confidentialite = () => {
     <li><b>Votre identité, obligatoire</b> : nom, prénom, numéro de téléphone, numéro d'intérimaire et agence d'intérim (avec son nom si vous choisissez « Autre agence »). Ces cinq informations sont demandées à l'inscription, ou à la prochaine ouverture pour les comptes créés avant. Le métier reste facultatif.</li>
     <li><b>Le registre des comptes</b> : e-mail, nom, prénom, téléphone, n° d'intérimaire, agence, date à laquelle le profil a été complété, date d'inscription, statut du compte (actif ou suspendu), dates de première et dernière utilisation, de dernière connexion et de dernier enregistrement, agence choisie, version de l'application, type d'appareil (Android, iPhone ou navigateur) et version du système.</li>
     <li><b>L'activité</b> : pour chaque jour d'utilisation, le nombre d'ouvertures de l'application et d'enregistrements. Jamais le contenu de vos heures ni vos montants.</li>
-    <li><b>Le parrainage</b> : votre code de lien personnel, le compte qui vous a invité s'il y en a un, et le nombre de visites de votre lien. Un visiteur est compté grâce à un numéro tiré au hasard sur son téléphone, sans aucune donnée personnelle.</li></ul>
+    <li><b>Le partage</b> : le nombre de fois où le bouton « Partager MES HEURES » est utilisé. Le lien de partage est le même pour tout le monde : il ne permet pas de savoir qui a invité qui. Les anciennes données de parrainage (liens personnels utilisés avant le 8 décembre 2026) sont conservées mais ne sont plus alimentées.</li></ul>
     <p><b>Verrouillage par le téléphone (facultatif)</b> : si vous l'activez, le compte garde seulement l'information « verrouillage activé ». Le téléphone garde un identifiant de clé et une clé publique pour vérifier sa réponse. <b>Aucune image du visage, aucune empreinte, aucun modèle biométrique</b> n'est lu, enregistré ou transmis par Mes heures : la reconnaissance est faite uniquement par le système du téléphone (Android ou Apple), qui répond « reconnu » ou « refusé ».</p>
     <p class="small">Rien d'autre : pas de localisation, pas de contacts, pas de publicité, pas de traceur publicitaire. Les partages privés (bouche-à-oreille, lien général copié) ne sont pas détectés.</p>`)}
   ${sec('Pourquoi', `<p>Votre e-mail sert uniquement à vous connecter et à retrouver votre historique après une réinstallation ou un changement de téléphone, et à recevoir le lien « mot de passe oublié ».</p>
@@ -2812,10 +2810,10 @@ document.addEventListener('click', (ev) => {
       render();
     },
     share: async () => {
-      const link = myLink(); const text = 'Mes heures : relevé d\'heures et salaire estimé. Installe l\'application ici : ' + link;
+      const link = SHARE_URL; const text = 'Mes heures : l\'application pour noter tes heures et estimer ton salaire. Installe-la ici :';
       const note = (ch) => { try { sb?.rpc('track_share', { p_channel: ch }).then(() => {}, () => {}); } catch (e) {} };
       try { if (navigator.share) { await navigator.share({ title: 'Mes heures', text, url: link }); note('partage'); return; } } catch (e) { if (e?.name === 'AbortError') return; }
-      try { await navigator.clipboard.writeText(link); note('copie'); toast('Lien copié : collez-le dans un message.'); } catch (e) { toast(link); }
+      try { await navigator.clipboard.writeText(text + ' ' + link); note('copie'); toast('Lien copié : collez-le dans un message.'); } catch (e) { toast(link); }
     },
     newday: () => { S.edit = { id: null, date: today(), start: '', end: '', pause: 0, note: '' }; openDay(); },
     editday: () => { const s = D().shifts.find((x) => x.id === ds.id); S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '' }; openDay(); },
@@ -2906,7 +2904,7 @@ document.addEventListener('submit', async (ev) => {
         if (!data.session) { S.busy = false; S.su = null; S.authMode = 'login'; render(); toast('Compte créé : confirmez votre e-mail avec le lien reçu, puis connectez-vous.'); return; }
         S.su = null;
         store.user = data.session.user;
-        let ref = null; try { ref = localStorage.getItem('mes-heures:parrain'); localStorage.removeItem('mes-heures:parrain'); } catch (e) {}
+        const ref = null; // plus d'association à un parrain
         await track('signup', ref);
       } else {
         const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });

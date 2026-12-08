@@ -7,6 +7,10 @@ Les données restent sur le téléphone. L'application se met à jour automatiqu
 
 
 ## Journal des versions
+- **8 décembre 2026 (5) — v23** : partage par un lien unique, identique pour tous
+  (`https://willnvest.github.io/Mes-Heures/partage`, page `partage/` qui ouvre l'application). Plus de lien
+  personnel, de code ni de classement des parrains ; les anciens liens `?r=CODE` ouvrent l'application sans
+  parrainage. Données historiques conservées dans Supabase (aucune suppression, aucun changement serveur).
 - **8 décembre 2026 (4) — v22** :
   - Administration ouverte depuis Réglages (visible seulement si le serveur confirme le compte administrateur ;
     session de l'application réutilisée sans jeton dans l'adresse ; l'adresse indépendante `admin/` reste).

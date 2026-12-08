@@ -83,7 +83,7 @@ const FEATURES = [
   ['profil', 'Profil utilisateur', 'Onglet Profil (informations, taux, agence, compte).'],
   ['reglages', 'Réglages', 'Onglet Réglages (règles de paie, primes).'],
   ['synchronisation', 'Synchronisation avec Supabase', 'Les saisies restent sur les téléphones et partent à la réactivation ; le serveur refuse les envois. Les utilisateurs sont prévenus de ne pas se déconnecter.', true],
-  ['partage', 'Partage et parrainage', 'Bouton de partage, lien personnel et comptage des visites.'],
+  ['partage', 'Partage de l\'application', 'Bouton « Partager MES HEURES » (lien unique, identique pour tous).'],
   ['sauvegarde', 'Copie de secours', 'Sauvegarde et restauration d\'un fichier sur le téléphone.'],
   ['statistiques', 'Mesure d\'activité', 'Le serveur cesse d\'enregistrer l\'activité et les appareils (les comptes restent dans le registre).', true],
 ];
@@ -179,7 +179,7 @@ V.vue = () => { const s = S.stats || {}; const [st, cls] = appState(s.config); c
   <section class="card"><h2>En bref</h2><div class="grid">
     <div class="kpi"><b>${n(s.users)}</b><span>comptes inscrits</span></div><div class="kpi"><b>${n(s.active_7)}</b><span>actifs sur 7 jours</span></div>
     <div class="kpi"><b>${n(s.active_30)}</b><span>actifs sur 30 jours</span></div><div class="kpi"><b>${n(s.signups_week)}</b><span>inscriptions cette semaine</span></div>
-    <div class="kpi"><b>${n(s.signups_month)}</b><span>inscriptions ce mois</span></div><div class="kpi"><b>${n(s.referred_signups)}</b><span>inscriptions par partage</span></div></div>
+    <div class="kpi"><b>${n(s.signups_month)}</b><span>inscriptions ce mois</span></div><div class="kpi"><b>${n(s.referred_signups)}</b><span>inscriptions par ancien lien personnel</span></div></div>
     <p class="small">Actif = a ajouté, modifié ou supprimé au moins une journée d'heures sur la période (une ouverture, une inscription ou un changement de réglages ne comptent pas). Les mesures d'activité commencent à la mise en service du centre d'administration.</p></section>
   <section class="card"><h2>Inscriptions récentes (30 jours)</h2>${bars(s.daily_signups, { label: dLabel })}</section>`; };
 V.controle = () => { const c = (S.stats || {}).config || {}; const [st, cls] = appState(c); const eta = c.eta ? new Date(c.eta) : null;
@@ -197,7 +197,7 @@ V.fonctions = () => { const c = (S.stats || {}).config || {}; const f = c.flags 
 V.users = () => { const q = S.q; const u = S.users; const pages = u ? Math.max(1, Math.ceil(u.total / q.size)) : 1;
   return `<section class="card"><h2>Registre des utilisateurs</h2>
     <form id="f-search" class="row"><input name="search" placeholder="Nom, prénom, e-mail, téléphone, n° d'intérimaire, agence" value="${esc(q.search)}" style="flex:1 1 220px"><button class="btn">Rechercher</button></form>
-    <div class="row"><select id="q-filter" style="flex:1 1 160px">${[['tous', 'Tous les comptes'], ['actifs', 'Statut actif'], ['suspendus', 'Suspendus'], ['actifs7', 'Actifs sur 7 jours'], ['inactifs30', 'Inactifs depuis 30 jours'], ['nouveaux', 'Nouveaux (7 jours)'], ['parraines', 'Venus par un lien de partage'], ['incomplets', 'Profil incomplet']].map(([v, l]) => `<option value="${v}" ${q.filter === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <div class="row"><select id="q-filter" style="flex:1 1 160px">${[['tous', 'Tous les comptes'], ['actifs', 'Statut actif'], ['suspendus', 'Suspendus'], ['actifs7', 'Actifs sur 7 jours'], ['inactifs30', 'Inactifs depuis 30 jours'], ['nouveaux', 'Nouveaux (7 jours)'], ['parraines', 'Venus par un ancien lien personnel'], ['incomplets', 'Profil incomplet']].map(([v, l]) => `<option value="${v}" ${q.filter === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <select id="q-sort" style="flex:1 1 160px">${[['created_at', 'Date d\'inscription'], ['last_active_at', 'Dernière activité'], ['last_seen_at', 'Dernière utilisation'], ['last_name', 'Nom'], ['first_name', 'Prénom'], ['email', 'E-mail'], ['status', 'Statut'], ['interim_number', 'N° d\'intérimaire'], ['agency', 'Agence']].map(([v, l]) => `<option value="${v}" ${q.sort === v ? 'selected' : ''}>Tri : ${l}</option>`).join('')}</select>
       <select id="q-dir" style="flex:0 1 130px"><option value="desc" ${q.dir === 'desc' ? 'selected' : ''}>Décroissant</option><option value="asc" ${q.dir === 'asc' ? 'selected' : ''}>Croissant</option></select></div>
     <p class="small">${u ? `${n(u.total)} compte(s) · page ${q.page} / ${pages}` : 'Chargement…'}</p>
@@ -218,13 +218,13 @@ V.stats = () => { const s = S.stats || {}; const dev = s.devices || {}; const de
     <p class="small">Actif = au moins une journée d'heures ajoutée, modifiée ou supprimée dans la période. Taux de retour = part des comptes inscrits depuis 7 jours ou plus revenus utiliser l'application un autre jour que celui de l'inscription. Mesures enregistrées à partir de la mise en service du centre d'administration.</p>
     <h3>Utilisateurs actifs par jour (30 jours)</h3>${bars(s.daily_active, { label: dLabel, color: 'bar2' })}</section>
   <section class="card"><h2>Appareils</h2>${Object.entries(dev).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="ln"><div><b>${esc(DEV[k] || k)}</b><small>${pct(v, devTot)}</small></div><b>${n(v)}</b></div>`).join('') || '<p class="small">Pas encore de données.</p>'}</section>`; };
-V.partages = () => { const s = S.stats || {}; const lb = s.leaderboard || [];
-  return `<section class="card"><h2>Diffusion par liens de partage</h2><div class="grid">
-    <div class="kpi"><b>${n(s.shares)}</b><span>partages faits depuis l'appli</span></div><div class="kpi"><b>${n(s.link_visits)}</b><span>visiteurs venus par un lien</span></div>
-    <div class="kpi"><b>${n(s.referred_signups)}</b><span>inscriptions par lien</span></div><div class="kpi"><b>${n(s.direct_signups)}</b><span>inscriptions directes</span></div>
-    <div class="kpi"><b>${pct(s.referred_signups, s.link_visits)}</b><span>conversion des liens</span></div></div>
-    <p class="small">Seuls les liens personnels sont comptés. Un partage privé (bouche-à-oreille, adresse générale copiée) ne peut pas être détecté. Auto-parrainage, doublons et parrainage d'un compte de plus de 24 h sont refusés par le serveur.</p></section>
-  <section class="card"><h2>Classement des parrains</h2>${lb.length ? `<table><thead><tr><th>#</th><th>Utilisateur</th><th>Inscriptions</th><th>Visites</th></tr></thead><tbody>${lb.map((r, i) => `<tr><td>${i + 1}</td><td>${esc([r.first_name, r.last_name].filter(Boolean).join(' ') || r.email)}<br><span class="small">code ${esc(r.referral_code)}</span></td><td><b>${n(r.n)}</b></td><td>${n(r.visits)}</td></tr>`).join('')}</tbody></table>` : '<p class="small">Aucune inscription par lien pour l\'instant.</p>'}</section>`; };
+V.partages = () => { const s = S.stats || {};
+  return `<section class="card"><h2>Partage de MES HEURES</h2><div class="grid">
+    <div class="kpi"><b>${n(s.shares)}</b><span>partages faits depuis l'appli</span></div><div class="kpi"><b>${n(s.link_visits)}</b><span>visiteurs venus par un ancien lien personnel</span></div>
+    <div class="kpi"><b>${n(s.referred_signups)}</b><span>inscriptions par ancien lien personnel</span></div><div class="kpi"><b>${n(s.direct_signups)}</b><span>inscriptions directes</span></div>
+    <div class="kpi"><b>${pct(s.referred_signups, s.link_visits)}</b><span>conversion des anciens liens</span></div></div>
+    <p class="small">Depuis le 8 décembre 2026, tout le monde partage le même lien : https://willnvest.github.io/Mes-Heures/partage. Le nombre de partages faits depuis l'application continue d'être compté. Les visites, inscriptions par lien et conversions affichées ici concernent uniquement les <b>anciens liens personnels</b> : elles sont conservées pour l'historique mais ne sont plus alimentées. Il n'y a plus de parrain ni de classement.</p></section>
+`; };
 V.journal = () => { const l = S.logs;
   return `<section class="card"><h2>Journal d'activité administrateur</h2><p class="small">Protégé : seuls les administrateurs peuvent le lire, et personne ne peut le modifier depuis l'application.</p>
     ${l ? l.rows.map((r) => `<div class="ln"><div><b>${esc(ACTIONS[r.action] || r.action)}</b><small>${dt(r.at)} · ${esc(r.admin_email || '—')}${r.details?.note ? ' · ' + esc(r.details.note) : ''}${r.details?.email ? ' · ' + esc(r.details.email) : ''}${r.details?.lignes != null ? ' · ' + n(r.details.lignes) + ' lignes' : ''}</small></div>${r.details?.before ? `<button class="btn line" data-a="restore" data-id="${r.id}">Restaurer l'état d'avant</button>` : ''}</div>`).join('') || '<p class="small">Journal vide.</p>' : '<p class="small">Chargement…</p>'}
