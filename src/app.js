@@ -465,7 +465,9 @@ V.compte = () => {
   </form>`;
 };
 V.newpass = () => `<form class="card" id="f-newpass" style="margin-top:24px"><h3>Nouveau mot de passe</h3>
-  <label>Choisissez un nouveau mot de passe<input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
+  <p class="small">Lien de confirmation reçu par e-mail : choisissez votre nouveau mot de passe (8 caractères minimum).</p>
+  <label>Nouveau mot de passe<input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
+  <label>Nouveau mot de passe, encore une fois<input name="pw2" type="password" minlength="8" autocomplete="new-password" required></label>
   <button class="btn big">Enregistrer</button></form>`;
 V.accueil = () => {
   const p = defaultPayParams();
@@ -664,7 +666,7 @@ V.profil = () => {
   const acc = !store.user ? '<p class="small">Compte indisponible pour le moment (connexion ?).</p>'
     : S.acc === 'email' ? `<form id="f-email" class="card" style="padding:0;border:0"><label>Nouvel e-mail<input name="email" type="email" autocomplete="email" required></label><label>Mot de passe actuel<span class="hint">Pour vérifier que c'est bien vous.</span><input name="pw" type="password" autocomplete="current-password" required></label><button class="btn">Changer mon e-mail</button><button type="button" class="btn line" data-a="acc" data-v="">Annuler</button></form>`
       : S.acc === 'pw' ? `<form id="f-pw" class="card" style="padding:0;border:0"><label>Mot de passe actuel<input name="pw" type="password" autocomplete="current-password" required></label><label>Nouveau mot de passe<span class="hint">8 caractères minimum.</span><input name="npw" type="password" minlength="8" autocomplete="new-password" required></label><label>Nouveau mot de passe, encore une fois<input name="npw2" type="password" minlength="8" autocomplete="new-password" required></label><button class="btn">Changer mon mot de passe</button><button type="button" class="btn line" data-a="acc" data-v="">Annuler</button></form>`
-        : '<div class="two"><button class="btn soft" data-a="acc" data-v="email">Changer d\'e-mail</button><button class="btn soft" data-a="acc" data-v="pw">Changer de mot de passe</button></div>';
+        : '<div class="two"><button class="btn soft" data-a="acc" data-v="email">Changer d\'e-mail</button><button class="btn soft" data-a="pwmail">Changer de mot de passe</button></div><p class="small">Mot de passe oublié ou à changer : un lien de confirmation est envoyé à votre e-mail, l\'ancien mot de passe n\'est pas demandé.</p>';
   return `${info}
   <section class="card"><h3>Mon agence</h3>
     <label>Agence d'intérim<select id="agency-sel">${agencyOptions(D().agency || 'autre')}</select></label>
@@ -1168,6 +1170,12 @@ document.addEventListener('click', (ev) => {
       store.dropPending(); store.forget(false); toast('Compte supprimé.'); S.view = 'compte'; render();
     },
     authmode: () => { S.authMode = ds.v; render(); },
+    pwmail: async () => {
+      const email = store.user?.email; if (!email) return;
+      if (!(await ask('Changer de mot de passe ?', `Un e-mail de confirmation va être envoyé à ${email}. Ouvrez le lien qu'il contient sur ce téléphone : l'application vous demandera alors votre nouveau mot de passe. L'ancien n'est pas nécessaire.`, 'Envoyer le lien'))) return;
+      try { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL }); if (error) throw error; toast('E-mail envoyé : ouvrez le lien pour choisir votre nouveau mot de passe (pensez aux courriers indésirables).'); }
+      catch (e) { toast(authError(e), true); }
+    },
     forgot: async () => {
       const email = $('#f-auth').email.value.trim();
       if (!email) { toast('Indiquez d\'abord votre e-mail.', true); return; }
@@ -1211,6 +1219,8 @@ document.addEventListener('submit', async (ev) => {
     return;
   }
   if (f.id === 'f-newpass') {
+    if (f.pw.value.length < 8) { toast('Mot de passe : 8 caractères minimum.', true); return; }
+    if (f.pw.value !== f.pw2.value) { toast('Les deux mots de passe ne sont pas identiques.', true); return; }
     try { const { error } = await sb.auth.updateUser({ password: f.pw.value }); if (error) throw error; toast('Mot de passe modifié.'); S.view = store.data ? 'mois' : 'accueil'; render(); }
     catch (e) { toast(authError(e), true); }
     return;

@@ -126,7 +126,7 @@ function vLogin() {
   if (S.mfaStep === 'challenge') return `<form class="card login" id="f-mfa"><h2>Double authentification</h2><p class="small">Entrez le code à 6 chiffres affiché par votre application d'authentification.</p><label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><button class="btn">Valider</button><button type="button" class="btn line" data-a="logout">Annuler</button></form>`;
   return `<form class="card login" id="f-login"><h2>Centre d'administration</h2><p class="small">Réservé aux administrateurs de Mes heures. Connectez-vous avec votre compte Mes heures déclaré administrateur.</p>
     <label>E-mail<input name="email" type="email" autocomplete="username" required></label><label>Mot de passe<input name="pw" type="password" autocomplete="current-password" required></label>
-    <button class="btn">Se connecter</button><p class="small">Cet espace reste accessible même quand l'application est en maintenance.</p></form>`;
+    <button class="btn">Se connecter</button><button type="button" class="btn line" data-a="forgot">Mot de passe oublié</button><p class="small">Cet espace reste accessible même quand l'application est en maintenance.</p></form>`;
 }
 
 /* ---------- Graphiques (SVG simples, données réelles uniquement) ---------- */
@@ -258,6 +258,11 @@ document.addEventListener('click', async (ev) => {
   const g = ev.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
   const b = ev.target.closest('[data-a]'); if (!b || b.disabled) return; const a = b.dataset.a;
   try {
+    if (a === 'forgot') {
+      const email = $('#f-login')?.email.value.trim(); if (!email) { toast('Indiquez d\'abord votre e-mail.', true); return; }
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL }); if (error) throw error;
+      toast('E-mail envoyé : le lien ouvre l\'application Mes heures pour choisir un nouveau mot de passe, valable aussi ici.'); return;
+    }
     if (a === 'logout') { await sb.auth.signOut(); S.me = null; S.mfaStep = null; render(); return; }
     if (a === 'refresh') { await loadStats(); render(); toast('Chiffres actualisés.'); }
     if (a === 'stop') {
