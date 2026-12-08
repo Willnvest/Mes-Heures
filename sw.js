@@ -1,6 +1,6 @@
 // Mise à jour automatique : la page est toujours rechargée depuis Internet quand c'est possible,
 // la copie en cache ne sert que hors connexion.
-const CACHE = 'mes-heures-v19';
+const CACHE = 'mes-heures-v20';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
@@ -10,6 +10,9 @@ self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c
 self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  const url = new URL(e.request.url);
+  // Le centre d'administration et les échanges avec le serveur (comptes, données, configuration) ne passent jamais par le cache.
+  if (url.pathname.includes('/admin/') || url.hostname.endsWith('.supabase.co')) return;
   e.respondWith(fetch(e.request, { cache: 'no-store' }).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
     return res;

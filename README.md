@@ -7,6 +7,9 @@ Les données restent sur le téléphone. L'application se met à jour automatiqu
 
 
 ## Journal des versions
+- **8 décembre 2026 (3)** : centre d'administration indépendant (`admin/`) : registre des comptes, statistiques réelles,
+  partage traçable et parrainage, arrêt général et réactivation, 16 interrupteurs par fonctionnalité, journal protégé,
+  suspension de compte, double authentification. Migration `serveur/admin.sql` (voir `serveur/ADMIN.md`).
 - **8 décembre 2026 (2)** : mode confidentialité des salaires. Un œil masque ou affiche tous les montants
   (tableau de bord, Mon salaire, primes, taux, historique) ; les heures restent visibles ; masqué par défaut à
   l'ouverture (réglable dans Réglages) ; préférence gardée sur le téléphone uniquement ; calculs et exports inchangés.

@@ -34,8 +34,8 @@
   if (!standalone && !later) setTimeout(() => { if (!deferred && !box.className) steps(); }, ios || inApp ? 300 : 2500);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
-      setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000);
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+      setInterval(() => reg?.update?.().catch(() => {}), 60 * 60 * 1000);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg?.update?.().catch(() => {}); });
     }).catch(() => {});
   }
 }

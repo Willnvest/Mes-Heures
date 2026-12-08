@@ -30,6 +30,7 @@ const store = {
   },
   /** Récupère les données du compte et les fusionne avec celles du téléphone (la version la plus récente gagne). */
   async pull() {
+    if (!on('synchronisation') || inMaintenance()) { this.status = 'paused'; this.err = inMaintenance() ? 'maintenance en cours' : 'synchronisation suspendue'; return; }
     const pend = this.takePending();
     if (pend && (!this.data || (pend.updatedAt || 0) > (this.data.updatedAt || 0))) { this.data = { ...pend, owner: this.user.id, dirty: true }; this.writeLocal(); }
     if (pend) this.dropPending();
@@ -67,6 +68,7 @@ const store = {
   },
   async push() {
     if (!sb || !this.user || !this.data) return;
+    if (!on('synchronisation') || inMaintenance()) { this.status = 'paused'; this.err = inMaintenance() ? 'maintenance en cours' : 'synchronisation suspendue'; syncBadge(); return; }
     if (this.pushing) { this.again = true; return; }
     this.pushing = true;
     const { dirty, ...state } = this.data;
@@ -75,6 +77,9 @@ const store = {
       if (error) { error.status = error.status || status; throw error; }
       if (this.data && (this.data.updatedAt || 0) <= (state.updatedAt || 0)) { this.data.dirty = false; this.writeLocal(); }
       this.status = 'ok'; this.err = ''; this.lastOk = Date.now();
+      // Utilisation réelle = des journées d'heures ont été ajoutées, modifiées ou supprimées (au plus une mesure toutes les 10 minutes).
+      const sig = JSON.stringify(this.data.shifts || []);
+      if (sig !== (this.shiftSig ?? '[]') && Date.now() - (this.lastEditTrack || 0) > 600000) { this.shiftSig = sig; this.lastEditTrack = Date.now(); track('edit'); }
     } catch (e) { this.status = 'offline'; this.err = serverError(e, e?.status); }
     this.pushing = false;
     if (this.again) { this.again = false; await this.push(); }
@@ -109,21 +114,25 @@ function syncBadge() {
   if (!store.user) { el.textContent = ''; return; }
   if (!store.data?.dirty) { el.innerHTML = '<span class="ok">Enregistré dans votre compte ✓</span>'; return; }
   if (!navigator.onLine) { el.textContent = 'Hors connexion : sera envoyé au retour du réseau.'; return; }
+  if (store.status === 'paused') { el.innerHTML = '<span class="warnt">Synchronisation suspendue par l\'administrateur.</span><br>Vos saisies sont gardées sur ce téléphone et partiront à la reprise. Ne vous déconnectez pas d\'ici là.'; return; }
   if (store.err && !store.pushing) { el.innerHTML = `<span class="warnt">Envoi vers le compte impossible.</span><br>Détail : ${esc(store.err)}<br><button class="btn soft" data-a="resync" style="margin-top:8px">Réessayer</button>`; return; }
   el.textContent = 'Envoi en cours…';
 }
 window.addEventListener('online', () => { store.push(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshConfig(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') store.flush(); else if (store.user) { const before = store.data?.updatedAt; store.pull().then(() => { migrate(); if (store.data?.updatedAt !== before) render(); syncBadge(); }); } });
 
 /** Message clair quand le serveur ne répond pas (pause du plan gratuit = code 540). */
 function serverError(e, status) {
   const raw = String(e?.message || e?.code || e || '');
+  if (/row-level security/i.test(raw)) return 'Envoi refusé par le serveur (maintenance, synchronisation suspendue ou compte suspendu). Vos données restent sur ce téléphone et partiront dès que possible.';
   if (status === 540 || e?.status === 540 || /paused/i.test(raw)) return 'Le serveur est en pause. Vos données restent sur ce téléphone et partiront dès sa remise en route. Prévenez le responsable de l\'application.';
   if (/fetch|network|load failed|timeout/i.test(raw) && navigator.onLine) return 'Le serveur ne répond pas pour le moment. Vos données restent sur ce téléphone et partiront dès son retour.';
   return raw || 'erreur inconnue';
 }
 const authError = (e) => {
   const m = String(e?.message || e || '');
+  if (/INSCRIPTIONS_SUSPENDUES|saving new user/i.test(m)) return 'La création de nouveaux comptes est temporairement indisponible.';
   if (e?.status === 540 || /paused/i.test(m)) return 'Le serveur est en pause : réessayez plus tard et prévenez le responsable de l\'application.';
   if (/fetch|network|failed/i.test(m) && navigator.onLine) return 'Le serveur ne répond pas pour le moment. Réessayez dans quelques minutes.';
   if (/invalid login credentials/i.test(m)) return 'E-mail ou mot de passe incorrect.';
@@ -139,6 +148,95 @@ const authError = (e) => {
 
 /* ====================== Outils ====================== */
 const APP_URL = 'https://willnvest.github.io/Mes-Heures/';
+const APP_VERSION = '2026.12.08-admin';
+
+/* ====================== Contrôle à distance (centre d'administration) ======================
+   La configuration (arrêt général, message, interrupteurs) est lue dans Supabase au démarrage, toutes les minutes
+   et au retour au premier plan. Elle est gardée en cache : si le serveur ne répond pas, la dernière configuration
+   connue s'applique (et, sans aucune configuration connue, tout reste actif). Les blocages importants sont AUSSI
+   faits côté serveur (inscription, écriture des données). */
+const FEATURES = [
+  ['inscription', 'L\'inscription de nouveaux comptes'], ['connexion', 'La connexion'], ['calendrier', 'Le calendrier'],
+  ['saisie', 'La saisie de nouvelles heures'], ['modification', 'La modification et la suppression des heures'], ['import', 'Le collage d\'un planning'],
+  ['releve', 'Le relevé d\'heures'], ['salaire', 'Le calcul et l\'affichage du salaire'], ['export_pdf', 'L\'export PDF'], ['export_excel', 'L\'export Excel'],
+  ['profil', 'Le profil'], ['reglages', 'Les réglages'], ['synchronisation', 'La synchronisation avec votre compte'], ['partage', 'Le partage de l\'application'],
+  ['sauvegarde', 'La copie de secours'], ['statistiques', 'La mesure d\'activité'],
+];
+const FEATURE_NAME = Object.fromEntries(FEATURES);
+const CFG = { key: 'mes-heures:config', data: null };
+try { CFG.data = JSON.parse(localStorage.getItem(CFG.key) || 'null'); } catch (e) { CFG.data = null; }
+const on = (k) => CFG.data?.flags?.[k] !== false;
+const inMaintenance = () => !!CFG.data?.maintenance;
+async function refreshConfig() {
+  if (!sb) return false;
+  try {
+    const q = sb.from('app_config').select('*').eq('id', 1).maybeSingle();
+    const { data, error } = await Promise.race([q, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 5000))]);
+    if (error || !data) return false;
+    const prev = CFG.data; const changed = JSON.stringify(prev) !== JSON.stringify(data);
+    CFG.data = data; try { localStorage.setItem(CFG.key, JSON.stringify(data)); } catch (e) {}
+    if (changed) {
+      const resumed = (prev?.maintenance && !data.maintenance) || (prev?.flags?.synchronisation === false && on('synchronisation'));
+      if (resumed && store.data?.dirty) store.push();
+      if (S.started && !S.busy && !MODAL.cancel) render();
+    }
+    return changed;
+  } catch (e) { return false; } // serveur injoignable : on garde la dernière configuration connue
+}
+const VIEW_FEATURE = { mois: 'calendrier', salaire: 'salaire', profil: 'profil', reglages: 'reglages', releve: 'releve', coller: 'import' };
+const viewFeature = (v) => (v === 'jour' ? (S.edit?.id ? 'modification' : 'saisie') : VIEW_FEATURE[v]);
+const dayHas = (d) => !!D()?.shifts.some((x) => x.date === d);
+/** Fonctionnalités nécessaires à chaque bouton (vérifiées avant toute action). */
+const ACTION_FEATURE = {
+  newday: 'saisie', addsame: 'saisie', copyfrom: 'modification', selstart: 'modification', seldel: 'modification', selcopy: 'modification', selpaste: 'modification',
+  editday: 'modification', delday: 'modification', rest: 'modification', coller: 'import', analyse: 'import', savedraft: 'import',
+  releve: 'releve', rpdf: ['releve', 'export_pdf'], rxlsx: ['releve', 'export_excel'], pdf: ['salaire', 'export_pdf'], xlsx: ['salaire', 'export_excel'],
+  share: 'partage', backup: 'sauvegarde', unlock: 'reglages', applyagency: 'reglages', changeagency: 'profil',
+};
+function blockedBy(a, ds) {
+  let need = ACTION_FEATURE[a];
+  if (a === 'pickday') need = S.sel ? 'modification' : dayHas(ds.date) ? 'modification' : 'saisie';
+  if (a === 'saveday') need = S.edit?.id ? 'modification' : 'saisie';
+  return [].concat(need || []).find((k) => !on(k)) || null;
+}
+const offMsg = (k) => `${FEATURE_NAME[k] || 'Cette fonction'} : temporairement indisponible. Vos données sont conservées.`;
+const offCard = (k) => `<section class="card attn"><h3>Temporairement indisponible</h3><p>${esc(FEATURE_NAME[k] || 'Cette fonction')} est momentanément désactivé${/^(La|L')/.test(FEATURE_NAME[k] || '') ? 'e' : ''} par l'administrateur de l'application. Vos données sont conservées ; les autres fonctions restent utilisables.</p></section>`;
+
+/* Mesure d'activité et parrainage (voir la page Confidentialité). */
+function deviceInfo() {
+  const ua = navigator.userAgent || '';
+  if (/android/i.test(ua)) return ['android', (ua.match(/Android [\d.]+/) || [''])[0]];
+  if (/iphone|ipad|ipod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return ['ios', 'iOS ' + ((ua.match(/OS (\d+[_\d]*)/) || ['', ''])[1].replace(/_/g, '.'))];
+  return ['web', ''];
+}
+async function track(kind, ref) {
+  if (!sb || !store.user) return;
+  try {
+    const [dv, os] = deviceInfo();
+    const { data, error } = await sb.rpc('track_activity', { p_kind: kind, p_device: dv, p_os: os, p_version: APP_VERSION, p_agency: D()?.agency || null, p_ref: ref || null });
+    if (error || !data) return;
+    const was = S.reg?.status; S.reg = data;
+    try { localStorage.setItem('mes-heures:reg:' + store.user.id, JSON.stringify(data)); } catch (e) {}
+    if ((was === 'suspendu') !== (data.status === 'suspendu')) render(); // ne redessine (et n'efface une saisie) que si la suspension change
+  } catch (e) {}
+}
+async function syncRegistry() {
+  if (!sb || !store.user || !D()) return;
+  const pr = D().profile || {}; const v = [D().name || '', pr.nom || '', pr.tel || ''].join('|'); const k = 'mes-heures:registre:' + store.user.id;
+  try { if (localStorage.getItem(k) === v) return; const { error } = await sb.rpc('update_my_registry', { p_first: D().name || '', p_last: pr.nom || '', p_phone: pr.tel || '' }); if (!error) localStorage.setItem(k, v); } catch (e) {}
+}
+const myLink = () => (S.reg?.code ? `${APP_URL}?r=${S.reg.code}` : APP_URL);
+/** Lien personnel reçu (?r=CODE) : gardé pour l'inscription, visite comptée une fois par appareil (numéro aléatoire). */
+function captureReferral() {
+  try {
+    const u = new URL(location.href); const r = (u.searchParams.get('r') || '').toUpperCase();
+    if (!/^[A-Z0-9]{4,12}$/.test(r)) return;
+    localStorage.setItem('mes-heures:parrain', r);
+    let v = localStorage.getItem('mes-heures:visiteur'); if (!v) { v = uuid(); localStorage.setItem('mes-heures:visiteur', v); }
+    if (sb && on('partage')) sb.rpc('track_link_visit', { p_code: r, p_visitor: v }).then(() => {}, () => {});
+    u.searchParams.delete('r'); history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+  } catch (e) {}
+}
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const H = (m) => formatDuration(m);
@@ -340,18 +438,30 @@ function applyRules(p, key) {
 function applyAgency(d) { for (const p of d.params) applyRules(p, d.agency || 'autre'); }
 const agencyOptions = (sel) => Object.entries(AGENCIES).map(([k, a]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${a.name}${a.status === 'provisoire' ? ' (règles provisoires)' : a.rules ? '' : ' (règles non renseignées)'}</option>`).join('');
 
+V.maintenance = () => { const c = CFG.data || {}; return `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1></div>
+  <section class="card attn" role="alert"><h3>Maintenance en cours</h3><p>${esc(c.message || '')}</p>
+    ${c.eta ? `<p class="small">Rétablissement estimé : ${esc(new Date(c.eta).toLocaleString('fr-FR', { dateStyle: 'full', timeStyle: 'short' }))}</p>` : ''}
+    ${store.data?.dirty ? '<p class="small">Vos dernières saisies sont gardées sur ce téléphone et partiront automatiquement à la reprise.</p>' : ''}
+    <button class="btn soft" data-a="cfgretry">Réessayer</button></section>`; };
+V.suspendu = () => `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1></div>
+  <section class="card attn" role="alert"><h3>Compte suspendu</h3><p>Votre compte est momentanément suspendu par l'administrateur de l'application. Vos données sont conservées.</p>
+    <p class="small">Pour en savoir plus : ${esc(PRIVACY.contact || 'le responsable de l\'application')}.</p><button class="btn soft" data-a="cfgretry">Réessayer</button></section>`;
+V.attente = () => `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1></div>
+  <section class="card attn" role="alert"><h3>Synchronisation suspendue</h3><p>Vos données sont conservées dans votre compte et seront disponibles sur ce téléphone dès la reprise de la synchronisation.</p><button class="btn soft" data-a="cfgretry">Réessayer</button></section>`;
 V.compte = () => {
+  if (S.authMode === 'signup' && !on('inscription')) S.authMode = 'login';
   const signup = S.authMode === 'signup';
   return `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1>
     <p class="lead">Vos heures et votre salaire estimé. Votre compte garde tout votre historique, même si vous changez de téléphone.</p></div>
-  <div class="seg3"><button class="${!signup ? 'on' : ''}" data-a="authmode" data-v="login">J'ai un compte</button><button class="${signup ? 'on' : ''}" data-a="authmode" data-v="signup">Créer un compte</button></div>
+  ${on('inscription') ? `<div class="seg3"><button class="${!signup ? 'on' : ''}" data-a="authmode" data-v="login">J'ai un compte</button><button class="${signup ? 'on' : ''}" data-a="authmode" data-v="signup">Créer un compte</button></div>` : '<p class="small center">La création de nouveaux comptes est temporairement indisponible.</p>'}
+  ${!signup && !on('connexion') ? '<section class="card attn"><h3>Connexion temporairement indisponible</h3><p>Réessayez un peu plus tard. Vos données sont conservées.</p></section>' : ''}
   <form class="card" id="f-auth">
     <h3>${signup ? 'Créer mon compte' : 'Me connecter'}</h3>
     <label>E-mail<input name="email" type="email" autocomplete="email" required value="${esc(S.authEmail || '')}"></label>
     <label>Mot de passe${signup ? '<span class="hint">8 caractères minimum. Notez-le : il servira à retrouver vos données.</span>' : ''}<input name="pw" type="password" minlength="8" autocomplete="${signup ? 'new-password' : 'current-password'}" required></label>
     <button class="btn big" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Patientez…' : signup ? 'Créer mon compte' : 'Me connecter'}</button>
     ${!signup ? '<button type="button" class="btn line" data-a="forgot">Mot de passe oublié</button>' : ''}
-    <p class="small">Vos données ne sont visibles que par vous.</p>
+    <p class="small">Vos heures et vos montants ne sont visibles que par vous. <a href="#" data-go="confidentialite">Confidentialité</a></p>
   </form>`;
 };
 V.newpass = () => `<form class="card" id="f-newpass" style="margin-top:24px"><h3>Nouveau mot de passe</h3>
@@ -371,7 +481,7 @@ V.accueil = () => {
     <label>Votre taux horaire brut<span class="hint">Il figure sur votre contrat de mission ou votre bulletin.</span><div class="unit"><input name="rate" inputmode="decimal" placeholder="ex. 12,31" required><span>€ / h</span></div></label>
     <label>Votre agence d'intérim<span class="hint">L'application applique ses règles de paie. Vous pourrez tout ajuster dans Réglages.</span><select name="agency">${agencyOptions('accesud')}</select></label>
     <button class="btn big">Commencer</button>
-    <p class="small">Vos données restent privées : personne d'autre n'y a accès. Tout se modifie ensuite dans Réglages.</p>
+    <p class="small">Vos heures et vos montants restent privés : personne d'autre n'y a accès. Tout se modifie ensuite dans Réglages.</p>
     <p class="small">Le salaire affiché sera une estimation indicative, sans valeur contractuelle : seul votre bulletin de paie fait foi.</p>
   </form>`;
 };
@@ -381,7 +491,7 @@ V.mois = () => {
   const head = `<header class="band">
     <div class="mnav"><button class="arrow" data-a="prev" aria-label="Mois précédent">‹</button><span>${esc(monthLabel(S.ym.y, S.ym.m))}</span><button class="arrow" data-a="next" aria-label="Mois suivant">›</button></div>
     <div class="hours"><b>${H(t.paidMin)}</b><span>travaillées · ${t.workedDays} jour${t.workedDays > 1 ? 's' : ''}</span></div>
-    <div class="money"><div><span>Brut ${prov ? 'provisoire' : 'estimé'}</span><b>${M(m.pay.grossCents)}</b></div><div><span>Net ${prov ? 'provisoire' : 'estimé'}</span><b>${M(m.pay.netBeforeTaxCents)}</b></div>${eyeBtn()}</div>
+    ${!on('salaire') ? '<p class="prov">Calcul du salaire temporairement indisponible : vos heures restent à jour.</p>' : ''}<div class="money" ${on('salaire') ? '' : 'hidden'}><div><span>Brut ${prov ? 'provisoire' : 'estimé'}</span><b>${M(m.pay.grossCents)}</b></div><div><span>Net ${prov ? 'provisoire' : 'estimé'}</span><b>${M(m.pay.netBeforeTaxCents)}</b></div>${eyeBtn()}</div>
     ${prov ? '<p class="prov">Règles de paie de votre agence non vérifiées : montants provisoires (voir Mon salaire).</p>' : ''}
   </header>`;
   const actions = `<button class="btn soft" data-a="coller">Coller mon planning (remplit le calendrier)</button>`;
@@ -536,8 +646,8 @@ V.reglages = () => {
   <section class="card"><h3>Masquer mes montants</h3><p class="small">L'œil ${EYE_OFF.replace('<svg', '<svg class="inl"')} à côté du salaire masque tous les montants (salaire, primes, taux, historique) ; vos heures restent visibles. Les calculs et les exports ne changent pas.</p>
     <label>À l'ouverture de l'application<select id="privpref"><option value="masque" ${PRIV.pref === 'masque' ? 'selected' : ''}>Toujours masquer les montants (recommandé)</option><option value="dernier" ${PRIV.pref === 'dernier' ? 'selected' : ''}>Garder mon dernier choix</option></select></label></section>
   <button class="btn line" data-go="confidentialite">Confidentialité et données personnelles</button>
-  <section class="card"><h3>Partager l'application</h3><p class="small">Envoyez ce lien à un collègue : il installe l'application et démarre avec un calendrier vide.</p>
-    <p><b>${esc(APP_URL)}</b></p><button class="btn soft" data-a="share">Partager le lien</button></section>`;
+  ${on('partage') ? `<section class="card"><h3>Partager l'application</h3><p class="small">Envoyez votre lien personnel à un collègue : il installe l'application et démarre avec un calendrier vide. Le lien permet seulement de compter les inscriptions qu'il apporte.</p>
+    <p><b>${esc(myLink())}</b></p>${S.reg?.code ? `<p class="small">Inscriptions grâce à votre lien : <b>${S.reg.referrals || 0}</b></p>` : ''}<button class="btn soft" data-a="share">Partager le lien</button></section>` : ''}`;
 };
 
 /* ====================== Mon profil ====================== */
@@ -546,7 +656,7 @@ const profVal = (k) => (k === 'name' ? D().name : (D().profile || {})[k]) || '';
 V.profil = () => {
   const p = current(); const rel = reliabilityOf(p);
   const info = S.profEdit
-    ? `<form class="card" id="f-profil"><h3>Mes informations</h3><p class="small">Ajoutez, corrigez ou retirez (✕) ce que vous voulez. Tout est facultatif.</p>
+    ? `<form class="card" id="f-profil"><h3>Mes informations</h3><p class="small">Ajoutez, corrigez ou retirez (✕) ce que vous voulez. Tout est facultatif. Prénom, nom et téléphone sont aussi visibles par l'administrateur de l'application (registre des comptes) ; le métier et le n° d'intérimaire restent sur votre compte.</p>
       ${PROFILE.map(([k, l, ac, ph]) => `<label>${l}<div class="fx"><input name="${k}" value="${esc(profVal(k))}" autocomplete="${ac}" placeholder="${esc(ph)}" ${k === 'tel' ? 'type="tel" inputmode="tel"' : ''}><button type="button" class="x" data-a="clearf" aria-label="Retirer : ${l}">✕</button></div></label>`).join('')}
       <button class="btn big">Enregistrer</button><button type="button" class="btn line" data-a="profcancel">Annuler</button></form>`
     : `<section class="card"><h3>Mes informations</h3>${PROFILE.map(([k, l]) => row(l, profVal(k) ? esc(profVal(k)) : '<span class="opt">non renseigné</span>')).join('')}
@@ -585,11 +695,13 @@ V.profil = () => {
 // la page l'indique clairement au lieu d'inventer une identité ou une adresse.
 const PRIVACY = {
   responsable: 'Will\'nvest', // nom (ou nom de l'association / entreprise) du responsable du traitement
-  contact: 'willnvest.mars@gmail.com', // adresse e-mail de contact pour les questions et les demandes sur les données
+  get contact() { return CFG.data?.contact || ''; }, // adresse saisie par le responsable dans le centre d'administration (stockée dans Supabase) e-mail de contact pour les questions et les demandes sur les données
   regionServeur: 'Londres, Royaume-Uni (eu-west-2)', // région de stockage choisie dans Supabase (Project Settings → General), ex. « Europe (Paris) »
   baseLegale: 'exécution du service demandé par l\'utilisateur, qui crée son compte volontairement pour suivre ses propres heures', // décision du responsable, ex. « exécution du service demandé par l'utilisateur »
   dureeInactifs: 'supprimés après 2 ans sans aucune connexion, après un e-mail d\'avertissement', // durée de conservation des comptes inactifs, si le responsable en fixe une (sinon : jusqu'à suppression)
-  majLe: '2 décembre 2026',
+  majLe: '8 décembre 2026',
+  dureeStats: '',         // durée de conservation de l'historique d'activité (jours d'utilisation) : décision du responsable
+  baseStats: '',          // base légale des statistiques et du parrainage : décision du responsable (ex. intérêt légitime)
 };
 /** Mise en garde sur l'estimation du salaire (affichée dans Mon salaire, la page Confidentialité et les exports). */
 const AVERTISSEMENT = 'Les montants affichés sont une estimation indicative, calculée automatiquement à partir des horaires et des paramètres saisis par l\'utilisateur. Ils ne constituent ni une promesse de rémunération, ni un engagement de l\'éditeur de l\'application, de l\'agence d\'intérim ou de l\'employeur, et n\'ont aucune valeur contractuelle. Des écarts avec la paie réellement versée peuvent exister, notamment en raison des règles propres à l\'agence ou à l\'entreprise, des conventions collectives, des primes, absences, cotisations, régularisations et arrondis, ou d\'erreurs de saisie. Seuls le bulletin de paie et le contrat de mission font foi. En cas de doute, adressez-vous à votre agence. L\'éditeur ne peut être tenu responsable des décisions prises sur la seule base de ces estimations.';
@@ -602,21 +714,27 @@ V.confidentialite = () => {
     <li><b>Votre adresse e-mail et votre mot de passe</b> : pour votre compte. Le mot de passe est chiffré par le service de connexion : personne ne peut le lire, pas même le responsable.</li>
     <li><b>Vos horaires</b> : dates, heures de début et de fin, pauses, notes que vous écrivez.</li>
     <li><b>Vos réglages de paie</b> : agence, taux horaire, majorations, primes, taux de cotisations et d'impôt que vous saisissez, montants reçus que vous indiquez pour comparer, et l'historique de vos modifications.</li>
-    <li><b>Votre profil, s'il est rempli</b> : prénom, nom, métier, téléphone, n° d'intérimaire. Tout est facultatif.</li></ul>
-    <p class="small">Rien d'autre : pas de localisation, pas de contacts, pas de publicité, pas de mesure d'audience.</p>`)}
+    <li><b>Votre profil, s'il est rempli</b> : prénom, nom, métier, téléphone, n° d'intérimaire. Tout est facultatif.</li>
+    <li><b>Le registre des comptes</b> : e-mail, prénom, nom et téléphone (seulement s'ils sont remplis dans Profil), date d'inscription, statut du compte (actif ou suspendu), dates de première et dernière utilisation, de dernière connexion et de dernier enregistrement, agence choisie, version de l'application, type d'appareil (Android, iPhone ou navigateur) et version du système.</li>
+    <li><b>L'activité</b> : pour chaque jour d'utilisation, le nombre d'ouvertures de l'application et d'enregistrements. Jamais le contenu de vos heures ni vos montants.</li>
+    <li><b>Le parrainage</b> : votre code de lien personnel, le compte qui vous a invité s'il y en a un, et le nombre de visites de votre lien. Un visiteur est compté grâce à un numéro tiré au hasard sur son téléphone, sans aucune donnée personnelle.</li></ul>
+    <p class="small">Rien d'autre : pas de localisation, pas de contacts, pas de publicité, pas de traceur publicitaire. Les partages privés (bouche-à-oreille, lien général copié) ne sont pas détectés.</p>`)}
   ${sec('Pourquoi', `<p>Votre e-mail sert uniquement à vous connecter et à retrouver votre historique après une réinstallation ou un changement de téléphone, et à recevoir le lien « mot de passe oublié ».</p>
     <p>Vos horaires servent à compter vos heures (jour, semaine, mois, nuit, dimanche, fériés) et à produire vos relevés d'heures.</p>
     <p>Vos données de paie servent uniquement à <b>estimer</b> votre salaire, sur votre téléphone. Elles ne sont transmises à aucune agence ni à aucun employeur, et ne sont pas utilisées pour autre chose. Seul votre bulletin de paie fait foi.</p>
-    <p class="small">Base légale : vous utilisez l'application volontairement, pour votre propre usage ; elle ne peut pas fonctionner sans ces données. Base légale retenue : ${todo(PRIVACY.baseLegale, 'base légale à confirmer par le responsable')}.</p>`)}
+    <p>Le registre des comptes sert à gérer le service : savoir qui est inscrit, suspendre un compte en cas d'abus, répondre à vos demandes. L'activité et le parrainage servent à mesurer, sous forme de chiffres d'ensemble, combien de personnes utilisent et partagent l'application. Vos coordonnées ne sont jamais utilisées à des fins commerciales ni transmises à quiconque.</p>
+    <p class="small">Base légale : vous utilisez l'application volontairement, pour votre propre usage ; elle ne peut pas fonctionner sans ces données. Base légale retenue : ${todo(PRIVACY.baseLegale, 'base légale à confirmer par le responsable')}. Statistiques et parrainage : ${todo(PRIVACY.baseStats, 'base légale à décider par le responsable')}.</p>`)}
   ${sec('Estimation du salaire : avertissement', `<p>${esc(AVERTISSEMENT)}</p>`)}
   ${sec('Où sont les données', `<p><b>Sur votre téléphone</b>, pour que l'application marche même sans réseau.</p>
     <p><b>Dans votre compte en ligne</b>, chez Supabase (hébergeur de bases de données), région : ${todo(PRIVACY.regionServeur, 'région du serveur Supabase')}.</p>
     <p>L'application elle-même est publiée par GitHub Pages. Des bibliothèques de programmes (connexion, PDF, Excel) sont chargées depuis les services jsDelivr et cdnjs (Cloudflare). Ces services voient l'adresse IP de votre téléphone quand l'application se charge, mais pas vos données.</p>
     <p class="small">Prestataires utilisés : Supabase (comptes et données), GitHub (publication de l'application), jsDelivr et cdnjs/Cloudflare (bibliothèques).</p>`)}
-  ${sec('Qui peut voir vos informations', `<p><b>Vous seul</b>, une fois connecté. Le serveur vérifie à chaque demande que la ligne de données appartient bien au compte connecté : un collègue ne peut ni lire ni modifier vos données, même avec l'application.</p>
-    <p>Le responsable de l'application, en tant qu'administrateur du serveur, a techniquement accès à la base. Il s'engage à ne pas la consulter, sauf à votre demande, par exemple pour vous aider à récupérer vos données.</p>`)}
+  ${sec('Qui peut voir vos informations', `<p><b>Vos heures et vos montants : vous seul</b>, une fois connecté. Le serveur vérifie à chaque demande que la ligne de données appartient bien au compte connecté : un collègue ne peut ni lire ni modifier vos données, même avec l'application.</p>
+    <p><b>Le registre, l'activité et le parrainage</b> sont visibles par le responsable de l'application dans un espace d'administration protégé (compte administrateur vérifié par le serveur, double authentification possible). Il y voit aussi le nombre de journées enregistrées, jamais leur contenu.</p>
+    <p>Le responsable, en tant qu'administrateur du serveur, a techniquement accès à la base. Il s'engage à ne pas consulter vos heures, sauf à votre demande, par exemple pour vous aider à récupérer vos données. Chaque action d'administration est inscrite dans un journal.</p>`)}
   ${sec('Comment elles sont protégées', `<ul class="plain"><li>Connexion chiffrée (HTTPS) entre votre téléphone et le serveur.</li><li>Mot de passe de 8 caractères minimum, jamais stocké en clair.</li><li>Votre mot de passe actuel est demandé pour changer d'e-mail ou de mot de passe.</li><li>Chaque compte n'accède qu'à ses propres données (règles de sécurité du serveur).</li></ul>`)}
   ${sec('Combien de temps', `<p>Vos données sont gardées <b>tant que votre compte existe</b>. Si vous supprimez votre compte, votre compte et vos données sont effacés de la base en ligne au moment de la suppression, puis de ce téléphone.</p>
+    <p>Historique d'activité (jours d'utilisation) : ${todo(PRIVACY.dureeStats, 'durée de conservation à décider par le responsable')}. Les comptes supprimés ne laissent qu'un compteur anonyme par mois.</p>
     <p class="small">Limites : l'hébergeur peut garder quelques jours des journaux techniques (par exemple l'adresse e-mail dans les journaux de connexion), selon sa propre politique. Une copie de secours que vous avez téléchargée, ou les données d'un autre téléphone resté hors connexion, ne peuvent pas être effacées à distance.</p>
     <p class="small">Le plan gratuit de l'hébergeur ne propose pas de sauvegardes téléchargeables par le responsable ; s'il existe des copies techniques chez l'hébergeur, elles relèvent de sa propre politique. Les « copies de secours » que vous téléchargez restent sur votre téléphone : vous seul pouvez les supprimer. Comptes inactifs : ${todo(PRIVACY.dureeInactifs, 'durée de conservation à décider par le responsable')}.</p>`)}
   ${sec('Vos droits', `<p>Vous pouvez à tout moment :</p><ul class="plain">
@@ -822,9 +940,15 @@ function render() {
   if (sb && !store.user && S.view !== 'newpass') S.view = 'compte';
   else if (S.view === 'compte' || (!D() && S.view !== 'newpass')) S.view = D() ? 'mois' : 'accueil';
   if (NOHIST.has(S.view)) { NAV.stack = []; S.sel = null; } // écran de connexion : plus d'écran précédent
-  $('#main').innerHTML = V[S.view]();
+  const lock = inMaintenance() ? 'maintenance' : store.user && S.reg?.status === 'suspendu' ? 'suspendu' : store.user && !D() && !on('synchronisation') ? 'attente' : null;
+  if (lock) {
+    $('#main').innerHTML = V[lock](); $('#tabs').innerHTML = ''; $('#top').hidden = true; $('#top').innerHTML = '';
+    document.body.dataset.view = lock; document.body.classList.remove('selmode'); return;
+  }
+  const fk = viewFeature(S.view);
+  $('#main').innerHTML = fk && !on(fk) ? offCard(fk) + (S.view !== 'mois' ? '<button class="btn line" data-a="back">Retour</button>' : '') : V[S.view]();
   const inTab = TABS.some(([k]) => k === S.view);
-  $('#tabs').innerHTML = D() && inTab ? TABS.map(([k, l, ic]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${l}</button>`).join('') : '';
+  $('#tabs').innerHTML = D() && inTab ? TABS.filter(([k]) => k === 'mois' || on(VIEW_FEATURE[k])).map(([k, l, ic]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${l}</button>`).join('') : '';
   $('#top').innerHTML = TITLES[S.view] ? `<button class="back" data-a="back" aria-label="Retour">‹</button>${TITLES[S.view]}` : '';
   $('#top').hidden = !TITLES[S.view];
   document.body.dataset.view = S.view; document.body.classList.toggle('selmode', !!(S.sel && S.view === 'mois'));
@@ -895,7 +1019,10 @@ document.addEventListener('click', (ev) => {
   const g = ev.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
   const b = ev.target.closest('[data-a]'); if (!b || b.disabled) return;
   const ds = b.dataset; const card = b.closest('[data-k]');
+  if ((inMaintenance() || (store.user && S.reg?.status === 'suspendu')) && !['cfgretry', 'logout'].includes(ds.a)) return;
+  const off = blockedBy(ds.a, ds); if (off) { ev.preventDefault(); toast(offMsg(off), true); return; }
   const A = {
+    cfgretry: async () => { toast('Vérification…'); await refreshConfig(); if (store.user) await track('open'); render(); if (!inMaintenance() && S.reg?.status !== 'suspendu') { if (store.user && !D()) { await store.pull(); migrate(); render(); } toast('Service disponible.'); } else toast('Toujours indisponible pour le moment.', true); },
     prev: () => { const i = S.ym.y * 12 + S.ym.m - 2; S.ym = { y: Math.floor(i / 12), m: (i % 12) + 1 }; render(); },
     next: () => { const i = S.ym.y * 12 + S.ym.m; S.ym = { y: Math.floor(i / 12), m: (i % 12) + 1 }; render(); },
     home: () => { S.draft = null; leave(); },
@@ -1003,9 +1130,10 @@ document.addEventListener('click', (ev) => {
       render();
     },
     share: async () => {
-      const text = 'Mes heures : relevé d\'heures et salaire estimé. Installe l\'application ici : ' + APP_URL;
-      try { if (navigator.share) { await navigator.share({ title: 'Mes heures', text, url: APP_URL }); return; } } catch (e) { if (e?.name === 'AbortError') return; }
-      try { await navigator.clipboard.writeText(APP_URL); toast('Lien copié : collez-le dans un message.'); } catch (e) { toast(APP_URL); }
+      const link = myLink(); const text = 'Mes heures : relevé d\'heures et salaire estimé. Installe l\'application ici : ' + link;
+      const note = (ch) => { try { sb?.rpc('track_share', { p_channel: ch }).then(() => {}, () => {}); } catch (e) {} };
+      try { if (navigator.share) { await navigator.share({ title: 'Mes heures', text, url: link }); note('partage'); return; } } catch (e) { if (e?.name === 'AbortError') return; }
+      try { await navigator.clipboard.writeText(link); note('copie'); toast('Lien copié : collez-le dans un message.'); } catch (e) { toast(link); }
     },
     newday: () => { S.edit = { id: null, date: today(), start: '', end: '', pause: 0, note: '' }; openDay(); },
     editday: () => { const s = D().shifts.find((x) => x.id === ds.id); S.edit = { id: s.id, date: s.date, start: s.start, end: s.end, pause: pauseMin(s.breaks), when: whenOf(s.breaks), note: s.note || '' }; openDay(); },
@@ -1052,6 +1180,11 @@ document.addEventListener('click', (ev) => {
 
 document.addEventListener('submit', async (ev) => {
   ev.preventDefault(); const f = ev.target;
+  if (inMaintenance()) { toast('Maintenance en cours : réessayez plus tard.', true); return; }
+  const FORM_FEATURE = { 'f-set': 'reglages', 'f-ind': 'reglages', 'f-profil': 'profil', 'f-rate': 'profil', 'f-email': 'profil', 'f-pw': 'profil', 'f-slip': 'salaire' };
+  const need = f.id === 'f-auth' ? (S.authMode === 'signup' ? 'inscription' : 'connexion') : FORM_FEATURE[f.id];
+  if (need && !on(need)) { toast(offMsg(need), true); return; }
+  if (f.id === 'f-auth' && S.authMode !== 'signup' && !on('synchronisation')) { toast('Connexion impossible pendant la suspension de la synchronisation : réessayez plus tard.', true); return; }
   if (f.id === 'f-auth') {
     const email = f.email.value.trim(), pw = f.pw.value; S.authEmail = email;
     if (pw.length < 8) { toast('Mot de passe : 8 caractères minimum.', true); return; }
@@ -1062,12 +1195,16 @@ document.addEventListener('submit', async (ev) => {
         if (error) throw error;
         if (!data.session) { S.busy = false; S.authMode = 'login'; render(); toast('Compte créé : confirmez votre e-mail avec le lien reçu, puis connectez-vous.'); return; }
         store.user = data.session.user;
+        let ref = null; try { ref = localStorage.getItem('mes-heures:parrain'); localStorage.removeItem('mes-heures:parrain'); } catch (e) {}
+        await track('signup', ref);
       } else {
         const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
         if (error) throw error;
         store.user = data.user;
+        try { S.reg = JSON.parse(localStorage.getItem('mes-heures:reg:' + store.user.id) || 'null'); } catch (e) {}
+        await track('login');
       }
-      await store.pull(); migrate();
+      await store.pull(); migrate(); syncRegistry(); store.shiftSig = JSON.stringify(D()?.shifts || []);
       S.busy = false; S.view = store.data ? 'mois' : 'accueil'; render();
       if (store.data) toast('Connecté : votre historique est à jour.');
     } catch (e) { S.busy = false; render(); toast(authError(e), true); }
@@ -1083,7 +1220,7 @@ document.addEventListener('submit', async (ev) => {
     if (!(cents > 0)) { toast('Indiquez votre taux horaire, ex. 12,31.', true); return; }
     const p = defaultPayParams('2000-01-01', cents);
     store.data = { name: f.elements.name.value.trim(), params: [p], shifts: [], slips: {}, interim: true, agency: f.agency.value, rulesV: 9, history: [] };
-    applyAgency(store.data);
+    applyAgency(store.data); setTimeout(syncRegistry, 1500);
     if (!AGENCIES[f.agency.value].rules) toast('Règles de cette agence pas encore vérifiées : montants provisoires. Voir Réglages.', false);
     save(); go('mois');
   }
@@ -1139,7 +1276,7 @@ document.addEventListener('submit', async (ev) => {
     const gone = PROFILE.filter(([k]) => profVal(k) && !vals[k]).map(([, l]) => l);
     if (gone.length && !(await ask('Retirer ces informations ?', gone.join(', '), 'Retirer'))) return;
     D().name = vals.name; D().profile = Object.fromEntries(Object.entries(vals).filter(([k, v]) => k !== 'name' && v));
-    S.profEdit = false; save(); toast('Informations enregistrées.'); render();
+    S.profEdit = false; save(); toast('Informations enregistrées.'); render(); syncRegistry();
   }
   if (f.id === 'f-rate') {
     const o = current(); const raw = f.rate.value.trim(); const cents = Math.round(num(raw) * 100);
@@ -1338,9 +1475,13 @@ function migrate() {
     if (event === 'PASSWORD_RECOVERY') { store.user = session?.user || store.user; S.view = 'newpass'; render(); }
   });
   const recovering = /type=recovery/.test(location.hash);
-  await store.init(); migrate();
+  captureReferral();
+  await refreshConfig();
+  setInterval(refreshConfig, 60000);
+  await store.init(); migrate(); store.shiftSig = JSON.stringify(D()?.shifts || []);
+  if (store.user) { try { S.reg = JSON.parse(localStorage.getItem('mes-heures:reg:' + store.user.id) || 'null'); } catch (e) {} track('open').then(syncRegistry); }
   initNav();
   try { if (S.hide && !localStorage.getItem(PRIV.k + ':vu')) { localStorage.setItem(PRIV.k + ':vu', '1'); setTimeout(() => toast('Vos montants salariaux sont masqués. Touchez l\'œil pour les afficher.'), 600); } } catch (e) {}
-  S.view = recovering ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); syncBadge();
+  S.view = recovering ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); syncBadge(); S.started = true;
   if (store.user && store.data?.dirty) store.push(); })();
 }

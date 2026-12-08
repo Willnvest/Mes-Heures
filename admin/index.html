@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Mes heures · Centre d'administration</title>
+<style>
+:root{--bg:#0b1220;--card:#131c2e;--card2:#1a2540;--ink:#eef2f8;--mut:#9aa6bd;--line:#26324d;--acc:#4a9de8;--ok:#3ccf8e;--warn:#f5a524;--bad:#ff5c5c;--rad:16px}
+@media (prefers-color-scheme:light){:root{--bg:#f3f5f9;--card:#fff;--card2:#eef2f8;--ink:#121a2b;--mut:#5b6780;--line:#dbe2ee;--acc:#1f6fd1;--ok:#14935f;--warn:#b26b00;--bad:#d32f2f}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 14px calc(8px) 14px}
+header .top{display:flex;align-items:center;gap:10px;justify-content:space-between}header h1{font-size:18px;margin:0}
+nav{display:flex;gap:6px;overflow-x:auto;padding-top:8px;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
+nav button{flex:none;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:99px;padding:8px 14px;font:inherit;font-size:14.5px;cursor:pointer}
+nav button.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+main{max-width:1100px;margin:0 auto;padding:14px;display:flex;flex-direction:column;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--rad);padding:16px;display:flex;flex-direction:column;gap:10px}
+.card h2{margin:0;font-size:18px}.card h3{margin:0;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:10px}
+.kpi{background:var(--card2);border-radius:12px;padding:12px}.kpi b{display:block;font-size:26px;line-height:1.1}.kpi span{color:var(--mut);font-size:13.5px}
+.small{color:var(--mut);font-size:14px;margin:0}p{margin:0}
+.btn{font:inherit;font-weight:700;border:0;border-radius:12px;padding:12px 16px;min-height:46px;cursor:pointer;background:var(--acc);color:#fff}
+.btn.line{background:transparent;color:var(--acc);border:1px solid var(--line)}.btn.red{background:var(--bad)}.btn.green{background:var(--ok)}.btn.soft{background:var(--card2);color:var(--acc)}
+.btn:disabled{opacity:.45;cursor:not-allowed}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14.5px}
+.status{display:inline-block;padding:6px 14px;border-radius:99px;font-weight:800;letter-spacing:.3px}
+.status.on{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}.status.off{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}.status.part{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.big2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.big2 .btn{min-height:64px;font-size:17px}
+.ln{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.ln:first-of-type{border-top:0}
+.ln small{display:block;color:var(--mut);font-size:13.5px;font-weight:400}
+.sw{position:relative;width:54px;height:32px;flex:none}.sw input{opacity:0;position:absolute;inset:0;margin:0;cursor:pointer;z-index:1;min-height:0}
+.sw span{position:absolute;inset:0;border-radius:99px;background:var(--bad);transition:.15s}.sw span:after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:.15s}
+.sw input:checked+span{background:var(--ok)}.sw input:checked+span:after{left:25px}.sw input:focus-visible+span{outline:3px solid var(--acc);outline-offset:2px}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12.5px;font-weight:800}.badge.ok{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}.badge.bad{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}.badge.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.alert{border-left:4px solid var(--warn);padding:8px 12px;background:var(--card2);border-radius:8px}.alert.bad{border-color:var(--bad)}
+.user{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:12px;border:1px solid var(--line);border-radius:12px;cursor:pointer;background:var(--card2)}
+.user:hover{border-color:var(--acc)}.user .r{text-align:right;color:var(--mut);font-size:13.5px}
+.chart svg{width:100%;height:auto;display:block}.chart text{fill:var(--mut);font-size:11px}.chart .bar{fill:var(--acc)}.chart .bar2{fill:var(--ok)}
+#modal{position:fixed;inset:0;background:rgb(0 0 0/.55);display:none;align-items:flex-end;justify-content:center;z-index:20;padding:10px}#modal.show{display:flex}
+#modal .sheet{background:var(--card);border-radius:18px;padding:18px;width:min(560px,100%);max-height:90vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;opacity:0;transition:.2s;pointer-events:none;z-index:30;max-width:92vw}#toast.show{opacity:1}
+table{width:100%;border-collapse:collapse;font-size:14.5px}th,td{text-align:left;padding:8px 6px;border-top:1px solid var(--line)}th{color:var(--mut);font-weight:600}
+.login{max-width:420px;margin:8vh auto}.pre{white-space:pre-wrap;word-break:break-word;font-size:13px;color:var(--mut)}
+code{background:var(--card2);padding:2px 6px;border-radius:6px;word-break:break-all}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+</head>
+<body>
+<header id="hdr" hidden><div class="top"><h1>Mes heures · Administration</h1><span id="hstate"></span></div><nav id="nav"></nav></header>
+<main id="main"><div class="card login"><p>Chargement…</p></div></main>
+<div id="modal"></div><div id="toast" role="status" aria-live="polite"></div>
+<script>
+/* Centre d'administration de MES HEURES : page indépendante de l'application (elle reste accessible pendant une
+   maintenance). Aucune clé secrète ici : la clé publique ne donne accès qu'aux fonctions protégées par le serveur,
+   qui vérifient à chaque appel que le compte connecté est administrateur. */
+(() => {
+const SB_URL = 'https://mrkplkaornwpowbfyhhy.supabase.co';
+const SB_KEY = 'sb_publishable_puRUUzZDzQfINhntLzO5yg_eDUlKa5P';
+const APP_URL = 'https://willnvest.github.io/Mes-Heures/';
+const sb = window.supabase ? window.supabase.createClient(SB_URL, SB_KEY, { auth: { storageKey: 'mes-heures-admin-auth', persistSession: true, autoRefreshToken: true } }) : null;
+// Fonctionnalités de l'application (mêmes clés que dans l'application). « serveur » : bloquée aussi côté serveur.
+const FEATURES = [
+  ['inscription', 'Inscription des nouveaux utilisateurs', 'Bloquée aussi par le serveur : aucun compte ne peut être créé.', true],
+  ['connexion', 'Connexion des utilisateurs', 'Les utilisateurs ne peuvent plus se connecter ; le serveur refuse aussi l\'envoi de leurs données.', true],
+  ['calendrier', 'Calendrier', 'L\'écran du calendrier affiche un message ; les données sont conservées.'],
+  ['saisie', 'Saisie de nouvelles heures', 'Plus de nouvelle journée ; consultation toujours possible.'],
+  ['modification', 'Modification, copie et suppression des heures', 'Les journées existantes deviennent non modifiables.'],
+  ['import', 'Coller un planning', 'Lecture automatique d\'un planning collé.'],
+  ['releve', 'Relevé d\'heures', 'Écran de téléchargement du relevé d\'heures.'],
+  ['salaire', 'Mon salaire et calcul du salaire', 'Les montants disparaissent ; les heures restent visibles.'],
+  ['export_pdf', 'Export PDF', 'Relevés et salaire en PDF.'],
+  ['export_excel', 'Export Excel', 'Relevés et salaire en Excel.'],
+  ['profil', 'Profil utilisateur', 'Onglet Profil (informations, taux, agence, compte).'],
+  ['reglages', 'Réglages', 'Onglet Réglages (règles de paie, primes).'],
+  ['synchronisation', 'Synchronisation avec Supabase', 'Les saisies restent sur les téléphones et partent à la réactivation ; le serveur refuse les envois. Les utilisateurs sont prévenus de ne pas se déconnecter.', true],
+  ['partage', 'Partage et parrainage', 'Bouton de partage, lien personnel et comptage des visites.'],
+  ['sauvegarde', 'Copie de secours', 'Sauvegarde et restauration d\'un fichier sur le téléphone.'],
+  ['statistiques', 'Mesure d\'activité', 'Le serveur cesse d\'enregistrer l\'activité et les appareils (les comptes restent dans le registre).', true],
+];
+const ACTIONS = { connexion_admin: 'Connexion administrateur', arret_general: 'ARRÊT GÉNÉRAL', reactivation: 'Réactivation', interrupteurs: 'Interrupteurs modifiés', message_maintenance: 'Message de maintenance modifié', configuration: 'Configuration', compte_suspendu: 'Compte suspendu', compte_reactive: 'Compte réactivé', export_registre_csv: 'Export du registre (CSV)', export_registre_excel: 'Export du registre (Excel)', consultation_fiche: 'Consultation d\'une fiche', contact_confidentialite: 'Contact Confidentialité modifié' };
+const SECTIONS = [['vue', 'Vue d\'ensemble'], ['controle', 'Contrôle'], ['fonctions', 'Fonctionnalités'], ['users', 'Utilisateurs'], ['stats', 'Statistiques'], ['partages', 'Partages'], ['journal', 'Journal'], ['params', 'Paramètres']];
+const S = { view: 'vue', me: null, stats: null, q: { search: '', filter: 'tous', sort: 'created_at', dir: 'desc', page: 1, size: 25 }, users: null, logPage: 1, logs: null, mfaStep: null };
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const n = (v) => Number(v || 0).toLocaleString('fr-FR');
+const dt = (v) => (v ? new Date(v).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+const day = (v) => (v ? new Date(v).toLocaleDateString('fr-FR') : '—');
+const pct = (a, b) => (b ? `${Math.round((a / b) * 1000) / 10} %` : '—');
+let toastT; const toast = (m, bad) => { const t = $('#toast'); t.textContent = m; t.style.background = bad ? 'var(--bad)' : ''; t.className = 'show'; clearTimeout(toastT); toastT = setTimeout(() => (t.className = ''), 4200); };
+function ask(title, html, ok, danger, word) {
+  return new Promise((res) => {
+    const m = $('#modal');
+    m.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><h2>${esc(title)}</h2>${html}${word ? `<label>Pour confirmer, écrivez ${esc(word)}<input id="askw" autocomplete="off" autocapitalize="characters"></label>` : ''}<div class="row"><button class="btn line" data-r="0">Annuler</button><button class="btn ${danger ? 'red' : ''}" data-r="1" ${word ? 'disabled' : ''}>${esc(ok)}</button></div></div>`;
+    m.className = 'show';
+    const w = $('#askw'); if (w) { w.focus(); w.oninput = () => { m.querySelector('[data-r="1"]').disabled = w.value.trim().toUpperCase() !== word; }; }
+    m.onclick = (e) => { const r = e.target.closest('[data-r]'); if (!r && e.target !== m) return; if (r?.disabled) return; m.className = ''; res(r?.dataset.r === '1'); };
+  });
+}
+async function rpc(fn, args) {
+  const { data, error } = await sb.rpc(fn, args || {});
+  if (error) { if (/ACCES_REFUSE/.test(error.message)) { toast('Accès refusé par le serveur.', true); S.me = null; render(); } throw error; }
+  return data;
+}
+const errText = (e) => { const m = String(e?.message || e || ''); if (/Invalid login/i.test(m)) return 'E-mail ou mot de passe incorrect.'; if (/fetch|network/i.test(m)) return 'Serveur injoignable (réseau, ou projet Supabase en pause).'; if (/Could not find the function|does not exist/i.test(m)) return 'Le serveur n\'est pas encore préparé : lancez le script serveur/admin.sql dans Supabase.'; return m; };
+
+/* ---------- Connexion ---------- */
+async function boot() {
+  if (!sb) { $('#main').innerHTML = '<div class="card login"><h2>Bibliothèque indisponible</h2><p class="small">La bibliothèque de connexion n\'a pas pu être chargée (réseau).</p></div>'; return; }
+  const { data } = await sb.auth.getSession();
+  if (data.session) await enter(false); else render();
+}
+async function enter(isLogin) {
+  try {
+    const aal = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (aal.data && aal.data.nextLevel === 'aal2' && aal.data.currentLevel !== 'aal2') { S.mfaStep = 'challenge'; render(); return; }
+    S.me = await rpc('admin_whoami', { p_login: !!isLogin });
+    if (!S.me?.admin) { await sb.auth.signOut(); S.me = null; render(); toast('Ce compte n\'est pas administrateur : accès refusé.', true); return; }
+    S.mfaStep = null; await loadStats(); render();
+  } catch (e) { S.me = null; render(); toast(errText(e), true); }
+}
+async function loadStats() { S.stats = await rpc('admin_stats'); }
+function vLogin() {
+  if (S.mfaStep === 'challenge') return `<form class="card login" id="f-mfa"><h2>Double authentification</h2><p class="small">Entrez le code à 6 chiffres affiché par votre application d'authentification.</p><label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><button class="btn">Valider</button><button type="button" class="btn line" data-a="logout">Annuler</button></form>`;
+  return `<form class="card login" id="f-login"><h2>Centre d'administration</h2><p class="small">Réservé aux administrateurs de Mes heures. Connectez-vous avec votre compte Mes heures déclaré administrateur.</p>
+    <label>E-mail<input name="email" type="email" autocomplete="username" required></label><label>Mot de passe<input name="pw" type="password" autocomplete="current-password" required></label>
+    <button class="btn">Se connecter</button><p class="small">Cet espace reste accessible même quand l'application est en maintenance.</p></form>`;
+}
+
+/* ---------- Graphiques (SVG simples, données réelles uniquement) ---------- */
+function bars(points, { label = (x) => x, color = 'bar', h = 160 } = {}) {
+  if (!points || !points.length) return '<p class="small">Pas encore de données.</p>';
+  const W = 640, pad = 26, max = Math.max(1, ...points.map((p) => +p[1] || 0)); const bw = (W - pad) / points.length;
+  const every = Math.ceil(points.length / 8);
+  const rects = points.map(([k, v], i) => { const hh = ((+v || 0) / max) * (h - 34); const x = pad + i * bw + 2; return `<rect class="${color}" x="${x.toFixed(1)}" y="${(h - 20 - hh).toFixed(1)}" width="${Math.max(2, bw - 4).toFixed(1)}" height="${hh.toFixed(1)}" rx="2"><title>${esc(label(k))} : ${n(v)}</title></rect>${i % every === 0 ? `<text x="${(x + (bw - 4) / 2).toFixed(1)}" y="${h - 6}" text-anchor="middle">${esc(label(k))}</text>` : ''}`; }).join('');
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="Graphique"><text x="2" y="12">${n(max)}</text><line x1="${pad}" x2="${W}" y1="${h - 20}" y2="${h - 20}" stroke="var(--line)"/>${rects}</svg></div>`;
+}
+const dLabel = (d) => new Date(d + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+const mLabel = (d) => new Date(d + 'T12:00').toLocaleDateString('fr-FR', { month: 'short', year: '2-digit' });
+
+/* ---------- Écrans ---------- */
+function appState(c) {
+  if (!c) return ['INCONNU', 'part'];
+  if (c.maintenance) return ['EN MAINTENANCE', 'off'];
+  const offs = FEATURES.filter(([k]) => c.flags && c.flags[k] === false);
+  return offs.length ? ['PARTIELLEMENT INDISPONIBLE', 'part'] : ['EN LIGNE', 'on'];
+}
+function alerts(s) {
+  const out = []; const c = s.config || {};
+  if (c.maintenance) out.push(['bad', 'MES HEURES est à l\'arrêt (maintenance) : les utilisateurs voient l\'écran de maintenance.']);
+  const offs = FEATURES.filter(([k]) => c.flags && c.flags[k] === false).map(([, l]) => l);
+  if (offs.length) out.push(['warn', `Fonctionnalités désactivées : ${offs.join(', ')}.`]);
+  if (s.last_seen) { const d = (Date.now() - new Date(s.last_seen)) / 864e5; if (d > 5) out.push(['warn', `Aucune utilisation depuis ${Math.floor(d)} jours : le projet Supabase gratuit se met en pause après 7 jours d'inactivité.`]); }
+  if (!c.contact) out.push(['warn', 'Adresse de contact de la page Confidentialité non renseignée (Paramètres).']);
+  return out;
+}
+const V = {};
+V.vue = () => { const s = S.stats || {}; const [st, cls] = appState(s.config); const al = alerts(s);
+  return `<section class="card"><div class="row" style="justify-content:space-between"><h2>État de MES HEURES</h2><span class="status ${cls}">${st}</span></div>
+    <p class="small">Services : base de données ${S.stats ? '<span class="badge ok">répond</span>' : '<span class="badge bad">?</span>'} · dernière utilisation par un utilisateur : ${dt(s.last_seen)} · chiffres du ${dt(s.generated_at)}</p>
+    ${al.map(([k, m]) => `<p class="alert ${k}">${esc(m)}</p>`).join('') || '<p class="small">Aucune alerte.</p>'}
+    <div class="row"><button class="btn soft" data-a="refresh">Actualiser</button><button class="btn line" data-go="controle">Aller au contrôle</button></div></section>
+  <section class="card"><h2>En bref</h2><div class="grid">
+    <div class="kpi"><b>${n(s.users)}</b><span>comptes inscrits</span></div><div class="kpi"><b>${n(s.active_7)}</b><span>actifs sur 7 jours</span></div>
+    <div class="kpi"><b>${n(s.active_30)}</b><span>actifs sur 30 jours</span></div><div class="kpi"><b>${n(s.signups_week)}</b><span>inscriptions cette semaine</span></div>
+    <div class="kpi"><b>${n(s.signups_month)}</b><span>inscriptions ce mois</span></div><div class="kpi"><b>${n(s.referred_signups)}</b><span>inscriptions par partage</span></div></div>
+    <p class="small">Actif = a ajouté, modifié ou supprimé au moins une journée d'heures sur la période (une ouverture, une inscription ou un changement de réglages ne comptent pas). Les mesures d'activité commencent à la mise en service du centre d'administration.</p></section>
+  <section class="card"><h2>Inscriptions récentes (30 jours)</h2>${bars(s.daily_signups, { label: dLabel })}</section>`; };
+V.controle = () => { const c = (S.stats || {}).config || {}; const [st, cls] = appState(c); const eta = c.eta ? new Date(c.eta) : null;
+  const etaVal = eta ? new Date(eta.getTime() - eta.getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : '';
+  return `<section class="card"><div class="row" style="justify-content:space-between"><h2>Contrôle de l'application</h2><span class="status ${cls}">${st}</span></div>
+    <div class="big2"><button class="btn red" data-a="stop" ${c.maintenance ? 'disabled' : ''}>ARRÊTER MES HEURES</button><button class="btn green" data-a="start" ${c.maintenance ? '' : 'disabled'}>RÉACTIVER MES HEURES</button></div>
+    <p class="small">L'arrêt agit en moins d'une minute sur les applications ouvertes, et immédiatement à l'ouverture, sans nouvelle publication. Les données ne sont jamais supprimées ; les saisies faites hors ligne restent sur les téléphones et partent à la réactivation. Ce centre reste accessible.</p></section>
+  <form class="card" id="f-msg"><h2>Message de maintenance</h2><label>Message affiché aux utilisateurs<textarea name="message" rows="4" maxlength="500">${esc(c.message || '')}</textarea></label>
+    <label>Rétablissement estimé (facultatif)<input type="datetime-local" name="eta" value="${etaVal}"></label><button class="btn soft">Enregistrer le message</button></form>
+  <section class="card"><h2>Fonctionnalités</h2><p class="small">${FEATURES.filter(([k]) => c.flags && c.flags[k] === false).length} désactivée(s) sur ${FEATURES.length}.</p><button class="btn line" data-go="fonctions">Gérer les interrupteurs</button></section>`; };
+V.fonctions = () => { const c = (S.stats || {}).config || {}; const f = c.flags || {}; const offs = FEATURES.filter(([k]) => f[k] === false).length;
+  return `<section class="card"><h2>Interrupteurs par fonctionnalité</h2><p class="small">Vert = disponible, rouge = désactivé. Effet en moins d'une minute, sans nouvelle publication. Le centre d'administration, la sécurité du serveur et la suppression de compte ne peuvent pas être désactivés.</p>
+    ${FEATURES.map(([k, l, d, srv]) => `<div class="ln"><div><b>${esc(l)}</b><small>${esc(d)}${srv ? ' · contrôlé côté serveur' : ''}</small></div><label class="sw" aria-label="${esc(l)}"><input type="checkbox" data-flag="${k}" ${f[k] === false ? '' : 'checked'}><span></span></label></div>`).join('')}
+    <button class="btn soft" data-a="allon" ${offs ? '' : 'disabled'}>Tout réactiver</button></section>`; };
+V.users = () => { const q = S.q; const u = S.users; const pages = u ? Math.max(1, Math.ceil(u.total / q.size)) : 1;
+  return `<section class="card"><h2>Registre des utilisateurs</h2>
+    <form id="f-search" class="row"><input name="search" placeholder="Nom, prénom, e-mail ou téléphone" value="${esc(q.search)}" style="flex:1 1 220px"><button class="btn">Rechercher</button></form>
+    <div class="row"><select id="q-filter" style="flex:1 1 160px">${[['tous', 'Tous les comptes'], ['actifs', 'Statut actif'], ['suspendus', 'Suspendus'], ['actifs7', 'Actifs sur 7 jours'], ['inactifs30', 'Inactifs depuis 30 jours'], ['nouveaux', 'Nouveaux (7 jours)'], ['parraines', 'Venus par un lien de partage']].map(([v, l]) => `<option value="${v}" ${q.filter === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select id="q-sort" style="flex:1 1 160px">${[['created_at', 'Date d\'inscription'], ['last_active_at', 'Dernière activité'], ['last_seen_at', 'Dernière utilisation'], ['last_name', 'Nom'], ['first_name', 'Prénom'], ['email', 'E-mail'], ['status', 'Statut']].map(([v, l]) => `<option value="${v}" ${q.sort === v ? 'selected' : ''}>Tri : ${l}</option>`).join('')}</select>
+      <select id="q-dir" style="flex:0 1 130px"><option value="desc" ${q.dir === 'desc' ? 'selected' : ''}>Décroissant</option><option value="asc" ${q.dir === 'asc' ? 'selected' : ''}>Croissant</option></select></div>
+    <p class="small">${u ? `${n(u.total)} compte(s) · page ${q.page} / ${pages}` : 'Chargement…'}</p>
+    <div style="display:flex;flex-direction:column;gap:8px">${u ? u.rows.map((r) => `<div class="user" data-a="fiche" data-id="${esc(r.user_id)}" role="button" tabindex="0"><div><b>${esc([r.first_name, r.last_name].filter(Boolean).join(' ') || '(nom non renseigné)')}</b> <span class="badge ${r.status === 'actif' ? 'ok' : 'bad'}">${esc(r.status)}</span><br><span class="small">${esc(r.email || '')}${r.phone ? ' · ' + esc(r.phone) : ''}</span></div><div class="r">inscrit le ${day(r.created_at)}<br>activité : ${day(r.last_active_at)}</div></div>`).join('') || '<p class="small">Aucun compte ne correspond.</p>' : ''}</div>
+    <div class="row"><button class="btn line" data-a="pprev" ${q.page > 1 ? '' : 'disabled'}>‹ Précédente</button><button class="btn line" data-a="pnext" ${u && q.page < pages ? '' : 'disabled'}>Suivante ›</button></div></section>
+  <section class="card"><h2>Exporter</h2><p class="small">Exporte les comptes correspondant à la recherche et au filtre actuels. Chaque export est inscrit dans le journal. Le fichier contient des données personnelles : à conserver en lieu sûr.</p>
+    <div class="row"><button class="btn soft" data-a="csv">Export CSV</button><button class="btn soft" data-a="excel">Export Excel</button></div></section>`; };
+V.stats = () => { const s = S.stats || {}; const dev = s.devices || {}; const devTot = Object.values(dev).reduce((a, b) => a + b, 0);
+  const DEV = { android: 'Android', ios: 'iPhone / iOS', web: 'Navigateur web', autre: 'Autre', inconnu: 'Pas encore mesuré' };
+  return `<section class="card"><h2>Inscriptions</h2><div class="grid">
+    <div class="kpi"><b>${n(s.users)}</b><span>comptes au total</span></div><div class="kpi"><b>${n(s.signups_today)}</b><span>aujourd'hui</span></div><div class="kpi"><b>${n(s.signups_week)}</b><span>cette semaine</span></div><div class="kpi"><b>${n(s.signups_month)}</b><span>ce mois</span></div>
+    <div class="kpi"><b>${n(s.status_active)}</b><span>comptes actifs (statut)</span></div><div class="kpi"><b>${n(s.status_suspended)}</b><span>comptes suspendus</span></div><div class="kpi"><b>${n(s.deleted)}</b><span>comptes supprimés (compteur anonyme)</span></div></div>
+    <h3>Par jour (30 jours)</h3>${bars(s.daily_signups, { label: dLabel })}<h3>Par semaine (12 semaines)</h3>${bars(s.weekly_signups, { label: dLabel })}<h3>Par mois (12 mois)</h3>${bars(s.monthly_signups, { label: mLabel })}</section>
+  <section class="card"><h2>Utilisation réelle</h2><div class="grid">
+    <div class="kpi"><b>${n(s.users)}</b><span>inscrits</span></div><div class="kpi"><b>${n(s.active_today)}</b><span>actifs aujourd'hui</span></div><div class="kpi"><b>${n(s.active_7)}</b><span>actifs 7 jours</span></div><div class="kpi"><b>${n(s.active_30)}</b><span>actifs 30 jours</span></div>
+    <div class="kpi"><b>${n(s.inactive_30)}</b><span>inactifs (30 jours)</span></div><div class="kpi"><b>${n(s.new_7)}</b><span>nouveaux (7 jours)</span></div><div class="kpi"><b>${n(s.recurring_30)}</b><span>récurrents (2 jours ou plus sur 30)</span></div>
+    <div class="kpi"><b>${n(s.opened_today)}</b><span>ont ouvert l'appli aujourd'hui</span></div><div class="kpi"><b>${pct(s.return_back, s.return_base)}</b><span>taux de retour (${n(s.return_back)} / ${n(s.return_base)})</span></div></div>
+    <p class="small">Actif = au moins une journée d'heures ajoutée, modifiée ou supprimée dans la période. Taux de retour = part des comptes inscrits depuis 7 jours ou plus revenus utiliser l'application un autre jour que celui de l'inscription. Mesures enregistrées à partir de la mise en service du centre d'administration.</p>
+    <h3>Utilisateurs actifs par jour (30 jours)</h3>${bars(s.daily_active, { label: dLabel, color: 'bar2' })}</section>
+  <section class="card"><h2>Appareils</h2>${Object.entries(dev).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="ln"><div><b>${esc(DEV[k] || k)}</b><small>${pct(v, devTot)}</small></div><b>${n(v)}</b></div>`).join('') || '<p class="small">Pas encore de données.</p>'}</section>`; };
+V.partages = () => { const s = S.stats || {}; const lb = s.leaderboard || [];
+  return `<section class="card"><h2>Diffusion par liens de partage</h2><div class="grid">
+    <div class="kpi"><b>${n(s.shares)}</b><span>partages faits depuis l'appli</span></div><div class="kpi"><b>${n(s.link_visits)}</b><span>visiteurs venus par un lien</span></div>
+    <div class="kpi"><b>${n(s.referred_signups)}</b><span>inscriptions par lien</span></div><div class="kpi"><b>${n(s.direct_signups)}</b><span>inscriptions directes</span></div>
+    <div class="kpi"><b>${pct(s.referred_signups, s.link_visits)}</b><span>conversion des liens</span></div></div>
+    <p class="small">Seuls les liens personnels sont comptés. Un partage privé (bouche-à-oreille, adresse générale copiée) ne peut pas être détecté. Auto-parrainage, doublons et parrainage d'un compte de plus de 24 h sont refusés par le serveur.</p></section>
+  <section class="card"><h2>Classement des parrains</h2>${lb.length ? `<table><thead><tr><th>#</th><th>Utilisateur</th><th>Inscriptions</th><th>Visites</th></tr></thead><tbody>${lb.map((r, i) => `<tr><td>${i + 1}</td><td>${esc([r.first_name, r.last_name].filter(Boolean).join(' ') || r.email)}<br><span class="small">code ${esc(r.referral_code)}</span></td><td><b>${n(r.n)}</b></td><td>${n(r.visits)}</td></tr>`).join('')}</tbody></table>` : '<p class="small">Aucune inscription par lien pour l\'instant.</p>'}</section>`; };
+V.journal = () => { const l = S.logs;
+  return `<section class="card"><h2>Journal d'activité administrateur</h2><p class="small">Protégé : seuls les administrateurs peuvent le lire, et personne ne peut le modifier depuis l'application.</p>
+    ${l ? l.rows.map((r) => `<div class="ln"><div><b>${esc(ACTIONS[r.action] || r.action)}</b><small>${dt(r.at)} · ${esc(r.admin_email || '—')}${r.details?.note ? ' · ' + esc(r.details.note) : ''}${r.details?.email ? ' · ' + esc(r.details.email) : ''}${r.details?.lignes != null ? ' · ' + n(r.details.lignes) + ' lignes' : ''}</small></div>${r.details?.before ? `<button class="btn line" data-a="restore" data-id="${r.id}">Restaurer l'état d'avant</button>` : ''}</div>`).join('') || '<p class="small">Journal vide.</p>' : '<p class="small">Chargement…</p>'}
+    <div class="row"><button class="btn line" data-a="lprev" ${S.logPage > 1 ? '' : 'disabled'}>‹ Plus récents</button><button class="btn line" data-a="lnext" ${l && S.logPage * 50 < l.total ? '' : 'disabled'}>Plus anciens ›</button></div></section>`; };
+V.params = () => { const me = S.me || {}; const c = (S.stats || {}).config || {};
+  return `<section class="card"><h2>Mon accès</h2><p>Connecté : <b>${esc(me.email)}</b></p><p class="small">Double authentification : ${me.mfa ? '<span class="badge ok">activée</span>' : '<span class="badge warn">non activée</span>'}</p>
+    ${me.mfa ? '' : `<p class="small">Recommandé : avec une application comme Google Authenticator, un code à 6 chiffres sera demandé en plus du mot de passe. Le serveur refuse alors toute action d'administration sans ce code.</p><button class="btn soft" data-a="mfa">Activer la double authentification</button><div id="mfabox"></div>`}
+    <button class="btn line" data-a="logout">Se déconnecter</button></section>
+  <form class="card" id="f-contact"><h2>Contact de la page Confidentialité</h2><p class="small">Adresse affichée aux utilisateurs pour leurs questions et demandes sur leurs données.</p><label>Adresse de contact<input name="contact" type="email" value="${esc(c.contact || '')}" placeholder="adresse@exemple.fr"></label><button class="btn soft">Enregistrer</button></form>
+  <section class="card"><h2>Liens utiles</h2><p><a href="${APP_URL}" target="_blank" rel="noopener">Application Mes heures</a> · <a href="https://supabase.com/dashboard/project/mrkplkaornwpowbfyhhy" target="_blank" rel="noopener">Projet Supabase</a></p>
+    <p class="small">Secours si ce centre est inaccessible : Supabase → SQL Editor → <code>update public.app_config set maintenance = true where id = 1;</code> (arrêt) ou <code>… = false …</code> (réactivation).</p></section>`; };
+
+function render() {
+  const logged = !!S.me?.admin;
+  $('#hdr').hidden = !logged;
+  if (!logged) { $('#main').innerHTML = vLogin(); return; }
+  const [st, cls] = appState((S.stats || {}).config); $('#hstate').innerHTML = `<span class="status ${cls}">${st}</span>`;
+  $('#nav').innerHTML = SECTIONS.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}">${esc(l)}</button>`).join('');
+  $('#main').innerHTML = V[S.view]();
+}
+async function go(v) {
+  S.view = v; render(); window.scrollTo(0, 0);
+  try {
+    if (v === 'users') { await loadUsers(); render(); }
+    if (v === 'journal') { S.logs = await rpc('admin_log_list', { p_page: S.logPage, p_size: 50 }); render(); }
+    if (['vue', 'stats', 'partages', 'controle', 'fonctions'].includes(v)) { await loadStats(); render(); }
+  } catch (e) { toast(errText(e), true); }
+}
+async function loadUsers() { const q = S.q; S.users = await rpc('admin_users', { p_search: q.search, p_filter: q.filter, p_sort: q.sort, p_dir: q.dir, p_page: q.page, p_size: q.size }); }
+async function setConfig(maint, message, eta, flags, note) {
+  const res = await rpc('admin_set_config', { p_maintenance: maint, p_message: message, p_eta: eta, p_flags: flags, p_note: note || null });
+  await loadStats(); render(); return res;
+}
+async function allRows() {
+  const q = S.q; let page = 1, rows = [], total = 0;
+  do { const r = await rpc('admin_users', { p_search: q.search, p_filter: q.filter, p_sort: q.sort, p_dir: q.dir, p_page: page, p_size: 200 }); rows = rows.concat(r.rows); total = r.total; page++; } while (rows.length < total && page < 100);
+  return rows;
+}
+const COLS = [['user_id', 'Identifiant'], ['last_name', 'Nom'], ['first_name', 'Prénom'], ['email', 'E-mail'], ['phone', 'Téléphone'], ['created_at', 'Inscription'], ['status', 'Statut'], ['last_login_at', 'Dernière connexion'], ['last_active_at', 'Dernière activité'], ['last_seen_at', 'Dernière utilisation'], ['agency', 'Agence'], ['app_version', 'Version'], ['device_type', 'Appareil'], ['os_version', 'Système'], ['referral_code', 'Code de partage'], ['referred_by_code', 'Venu par le code'], ['referrals', 'Inscriptions apportées']];
+function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+function loadXlsx() { return window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload = ok; s.onerror = () => no(new Error('Bibliothèque Excel indisponible (réseau).')); document.head.appendChild(s); }); }
+
+/* ---------- Actions ---------- */
+document.addEventListener('click', async (ev) => {
+  const g = ev.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
+  const b = ev.target.closest('[data-a]'); if (!b || b.disabled) return; const a = b.dataset.a;
+  try {
+    if (a === 'logout') { await sb.auth.signOut(); S.me = null; S.mfaStep = null; render(); return; }
+    if (a === 'refresh') { await loadStats(); render(); toast('Chiffres actualisés.'); }
+    if (a === 'stop') {
+      const c = S.stats.config;
+      if (!(await ask('Arrêter MES HEURES ?', `<p>Tous les utilisateurs verront l'écran de maintenance dans la minute, et ne pourront plus rien enregistrer. Les données ne sont pas supprimées. Vous gardez l'accès à ce centre.</p><p class="small">Message affiché : « ${esc(c.message)} »</p>`, 'Arrêter maintenant', true, 'ARRETER'))) return;
+      const r = await setConfig(true, null, c.eta, null, 'arrêt depuis le centre d\'administration'); toast(r.action === 'arret_general' ? 'MES HEURES est à l\'arrêt.' : 'Déjà à l\'arrêt.');
+    }
+    if (a === 'start') {
+      const c = S.stats.config;
+      if (!(await ask('Réactiver MES HEURES ?', '<p>Le serveur vérifie d\'abord qu\'il répond, puis les utilisateurs retrouvent l\'application dans la minute. Aucune donnée ni aucun réglage n\'est réinitialisé.</p>', 'Réactiver'))) return;
+      const r = await setConfig(false, null, null, null, 'réactivation depuis le centre d\'administration');
+      const v = r.verifications || {}; toast(`MES HEURES est réactivée. Vérification : base OK, ${n(v.comptes)} comptes, ${n(v.donnees)} jeux de données.`);
+    }
+    if (a === 'allon') { if (!(await ask('Tout réactiver ?', '<p>Toutes les fonctionnalités redeviennent disponibles.</p>', 'Tout réactiver'))) return; await setConfig(null, null, S.stats.config.eta, {}, 'tout réactiver'); toast('Toutes les fonctionnalités sont actives.'); }
+    if (a === 'fiche') {
+      const u = await rpc('admin_user', { p_id: b.dataset.id }); if (!u) return;
+      sb.rpc('admin_log_event', { p_action: 'consultation_fiche', p_details: { user_id: u.user_id, email: u.email } }).then(() => {}, () => {});
+      const row = (l, v) => `<div class="ln"><span class="small">${esc(l)}</span><b style="text-align:right">${v}</b></div>`;
+      const html = `${row('Nom', esc([u.first_name, u.last_name].filter(Boolean).join(' ') || '—'))}${row('E-mail', esc(u.email))}${row('Téléphone', esc(u.phone || '—'))}${row('Statut', `<span class="badge ${u.status === 'actif' ? 'ok' : 'bad'}">${esc(u.status)}</span>`)}${row('Inscription', dt(u.created_at))}${row('Première utilisation', dt(u.first_seen_at))}${row('Dernière connexion', dt(u.last_login_at))}${row('Dernière activité', dt(u.last_active_at))}${row('Dernière utilisation', dt(u.last_seen_at))}${row('Jours actifs (30 j)', n(u.active_days_30))}${row('Journées enregistrées', n(u.shifts))}${row('Agence', esc(u.agency || '—'))}${row('Appareil', esc([u.device_type, u.os_version].filter(Boolean).join(' · ') || '—'))}${row('Version', esc(u.app_version || '—'))}${row('Code de partage', esc(u.referral_code || '—'))}${row('Venu par le code', esc(u.referred_by_code || '—'))}${row('Inscriptions apportées', n((u.referrals || []).length))}`;
+      const susp = u.status === 'actif';
+      if (await ask('Fiche utilisateur', html + `<p class="small">${susp ? 'Suspendre bloque l\'utilisation et l\'envoi de données (côté serveur), sans rien supprimer.' : 'Le compte est suspendu.'}</p>`, susp ? 'Suspendre ce compte' : 'Réactiver ce compte', susp)) {
+        if (susp && !(await ask('Suspendre ce compte ?', `<p>${esc(u.email)} ne pourra plus utiliser Mes heures. Ses données sont conservées.</p>`, 'Suspendre', true))) return;
+        await rpc('admin_set_status', { p_id: u.user_id, p_status: susp ? 'suspendu' : 'actif' }); await loadUsers(); render(); toast(susp ? 'Compte suspendu.' : 'Compte réactivé.');
+      }
+    }
+    if (a === 'pprev' || a === 'pnext') { S.q.page += a === 'pnext' ? 1 : -1; await loadUsers(); render(); }
+    if (a === 'lprev' || a === 'lnext') { S.logPage += a === 'lnext' ? 1 : -1; S.logs = await rpc('admin_log_list', { p_page: S.logPage, p_size: 50 }); render(); }
+    if (a === 'csv' || a === 'excel') {
+      toast('Préparation de l\'export…'); const rows = await allRows(); const stamp = new Date().toISOString().slice(0, 10);
+      if (a === 'csv') {
+        const cell = (v) => { const s = String(v ?? ''); return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+        const csv = '﻿' + [COLS.map(([, l]) => l).join(';'), ...rows.map((r) => COLS.map(([k]) => cell(r[k])).join(';'))].join('\r\n');
+        download(`registre-mes-heures-${stamp}.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      } else {
+        await loadXlsx(); const ws = XLSX.utils.aoa_to_sheet([COLS.map(([, l]) => l), ...rows.map((r) => COLS.map(([k]) => r[k] ?? ''))]); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Registre');
+        download(`registre-mes-heures-${stamp}.xlsx`, new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      }
+      await rpc('admin_log_event', { p_action: a === 'csv' ? 'export_registre_csv' : 'export_registre_excel', p_details: { lignes: rows.length, recherche: S.q.search, filtre: S.q.filter } });
+      toast(`${rows.length} compte(s) exporté(s).`);
+    }
+    if (a === 'restore') {
+      if (!(await ask('Restaurer cette configuration ?', '<p>L\'arrêt général, le message et les interrupteurs reviennent à l\'état d\'avant cette action. La restauration est elle-même inscrite au journal.</p>', 'Restaurer'))) return;
+      await rpc('admin_restore_config', { p_log_id: +b.dataset.id }); await loadStats(); S.logs = await rpc('admin_log_list', { p_page: S.logPage, p_size: 50 }); render(); toast('Configuration restaurée.');
+    }
+    if (a === 'mfa') {
+      const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Mes heures admin ' + Date.now() }); if (error) throw error;
+      S.enroll = data.id;
+      $('#mfabox').innerHTML = `<p class="small">1. Scannez ce code avec votre application d'authentification (ou saisissez la clé).</p><img src="${data.totp.qr_code}" alt="Code QR de double authentification" style="width:200px;height:200px;background:#fff;border-radius:8px"><p class="small">Clé : <code>${esc(data.totp.secret)}</code></p><form id="f-enroll" class="row"><input name="code" inputmode="numeric" maxlength="6" placeholder="Code à 6 chiffres" required style="flex:1"><button class="btn">2. Valider</button></form>`;
+    }
+  } catch (e) { toast(errText(e), true); }
+});
+document.addEventListener('change', async (ev) => {
+  const t = ev.target;
+  try {
+    if (t.dataset.flag) {
+      const k = t.dataset.flag; const f = FEATURES.find((x) => x[0] === k); const turningOff = !t.checked;
+      if (!(await ask(turningOff ? `Désactiver : ${f[1]} ?` : `Réactiver : ${f[1]} ?`, `<p>${esc(f[2])}</p><p class="small">${turningOff ? 'Les utilisateurs verront un message « temporairement indisponible ». Les autres fonctionnalités continuent normalement.' : 'La fonctionnalité redevient disponible dans la minute.'}</p>`, turningOff ? 'Désactiver' : 'Réactiver', turningOff))) { t.checked = !t.checked; return; }
+      const flags = { ...((S.stats.config || {}).flags || {}) }; if (turningOff) flags[k] = false; else delete flags[k];
+      await setConfig(null, null, S.stats.config.eta, flags, `${turningOff ? 'désactivation' : 'réactivation'} : ${f[1]}`); toast(turningOff ? `${f[1]} : désactivé.` : `${f[1]} : réactivé.`);
+    }
+    if (t.id === 'q-filter' || t.id === 'q-sort' || t.id === 'q-dir') { S.q[t.id.slice(2)] = t.value; S.q.page = 1; await loadUsers(); render(); }
+  } catch (e) { t.checked = !t.checked; toast(errText(e), true); }
+});
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.classList?.contains('user')) ev.target.click(); });
+document.addEventListener('submit', async (ev) => {
+  ev.preventDefault(); const f = ev.target;
+  try {
+    if (f.id === 'f-login') {
+      const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.pw.value }); if (error) throw error;
+      await enter(true);
+    }
+    if (f.id === 'f-mfa' || f.id === 'f-enroll') {
+      let factorId = S.enroll;
+      if (f.id === 'f-mfa') { const { data } = await sb.auth.mfa.listFactors(); factorId = data?.totp?.[0]?.id; }
+      const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code: f.code.value.trim() }); if (error) throw new Error('Code incorrect ou expiré.');
+      S.enroll = null; if (f.id === 'f-enroll') toast('Double authentification activée.');
+      await enter(f.id === 'f-mfa');
+    }
+    if (f.id === 'f-msg') {
+      const eta = f.eta.value ? new Date(f.eta.value).toISOString() : null; const c = S.stats.config;
+      await setConfig(null, f.message.value, eta, null, 'message de maintenance'); toast('Message enregistré.');
+      if (!c.maintenance) toast('Message enregistré : il s\'affichera lors du prochain arrêt.');
+    }
+    if (f.id === 'f-search') { S.q.search = f.search.value.trim(); S.q.page = 1; await loadUsers(); render(); }
+    if (f.id === 'f-contact') { await rpc('admin_set_contact', { p_contact: f.contact.value }); await loadStats(); render(); toast('Contact enregistré : il apparaît dans la page Confidentialité.'); }
+  } catch (e) { toast(errText(e), true); }
+});
+setInterval(() => { if (S.me?.admin && ['vue', 'controle', 'fonctions'].includes(S.view) && !$('#modal').classList.contains('show')) loadStats().then(render, () => {}); }, 60000);
+boot();
+})();
+</script>
+</body>
+</html>
