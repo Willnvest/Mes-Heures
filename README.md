@@ -7,6 +7,15 @@ Les données restent sur le téléphone. L'application se met à jour automatiqu
 
 
 ## Journal des versions
+- **15 décembre 2026 — v24** :
+  - Double authentification du centre d'administration utilisable depuis un seul téléphone : clé à copier,
+    saisie manuelle guidée, QR code corrigé, activations abandonnées supprimées, clé jamais conservée,
+    remplacement de clé. Journal serveur facultatif : `serveur/v24-mfa-journal.sql` (retour arrière
+    `serveur/v24-retour-arriere.sql`). Perte du téléphone : `serveur/mfa-recuperation.sql`.
+  - Cotisations salariales 19,94 % : Accesud calibré sur le bulletin de novembre 2026, Adecco et Manpower
+    provisoires. Mise à jour automatique des réglages existants avec historique ; un taux saisi à la main est
+    conservé. Le taux est indiqué dans les exports PDF et Excel.
+  - Export CSV du registre (centre d'administration) protégé contre les formules de tableur.
 - **8 décembre 2026 (5) — v23** : partage par un lien unique, identique pour tous
   (`https://willnvest.github.io/Mes-Heures/partage`, page `partage/` qui ouvre l'application). Plus de lien
   personnel, de code ni de classement des parrains ; les anciens liens `?r=CODE` ouvrent l'application sans

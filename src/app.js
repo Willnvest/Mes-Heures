@@ -148,7 +148,7 @@ const authError = (e) => {
 
 /* ====================== Outils ====================== */
 const APP_URL = 'https://willnvest.github.io/Mes-Heures/';
-const APP_VERSION = '2026.12.08-v23';
+const APP_VERSION = '2026.12.15-v24';
 
 /* ====================== Contrôle à distance (centre d'administration) ======================
    La configuration (arrêt général, message, interrupteurs) est lue dans Supabase au démarrage, toutes les minutes
@@ -447,19 +447,23 @@ const RULE_GROUPS = [
   ['comptage', 'Comptage des heures (pauses, début à l\'heure pleine)'], ['majorations', 'Majorations (nuit, dimanche, férié, samedi)'],
   ['heuresSup', 'Heures supplémentaires'], ['interim', 'IFM et congés payés'], ['cotisations', 'Cotisations salariales'],
 ];
+/** Taux de cotisations salariales de référence (v24) : calibré sur le bulletin Accesud de novembre 2026
+ *  (brut 2 966,85 €, net avant impôt 2 375,20 €). Ce n'est PAS une règle légale : il dépend de l'agence et du salarié. */
+const COTIS_REF = 19.94;
 const provisionalAgency = (name) => ({
-  name, version: 1, status: 'provisoire', sources: [], // en attente : bulletin de paie + relevé d'heures du même mois
+  name, version: 2, status: 'provisoire', sources: [], // en attente : bulletin de paie + relevé d'heures du même mois
   groups: { comptage: 'provisoire', majorations: 'provisoire', heuresSup: 'provisoire', interim: 'provisoire', cotisations: 'provisoire' },
-  why: { comptage: 'repris d\'Accesud en attendant les justificatifs', majorations: 'repris d\'Accesud en attendant les justificatifs', heuresSup: 'repris d\'Accesud en attendant les justificatifs', interim: 'minimum légal (10 %) en attendant un bulletin', cotisations: 'ordre de grandeur (22 %) en attendant un bulletin' },
-  rules: { ...clone(ACCESUD_COUNTING), ...clone(PROVISIONAL_PAY) },
+  why: { comptage: 'repris d\'Accesud en attendant les justificatifs', majorations: 'repris d\'Accesud en attendant les justificatifs', heuresSup: 'repris d\'Accesud en attendant les justificatifs', interim: 'minimum légal (10 %) en attendant un bulletin', cotisations: 'taux d\'Accesud (19,94 %) repris en attendant un bulletin de cette agence' },
+  rules: { ...clone(ACCESUD_COUNTING), ...clone(PROVISIONAL_PAY), net: { contributionsPct: COTIS_REF } },
 });
 const AGENCIES = {
   accesud: {
-    name: 'Accesud', version: 1, status: 'verifie',
-    sources: ['bulletin de paie d\'octobre 2026', 'relevé mensuel d\'heures Accesud d\'octobre 2026'],
+    name: 'Accesud', version: 2, status: 'verifie',
+    sources: ['bulletin de paie d\'octobre 2026', 'relevé mensuel d\'heures Accesud d\'octobre 2026', 'bulletin de paie de novembre 2026 (cotisations)'],
     groups: { comptage: 'verifie', majorations: 'verifie', heuresSup: 'verifie', interim: 'a_verifier', cotisations: 'verifie' },
-    why: { interim: 'taux de 10 % pas encore vu sur un bulletin de fin de mission' },
-    rules: { ...clone(ACCESUD_COUNTING), interim: { ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 }, net: { contributionsPct: 17.9 } },
+    why: { interim: 'taux de 10 % pas encore vu sur un bulletin de fin de mission', cotisations: '19,94 % calibré sur le bulletin de novembre 2026' },
+    // v1 : 17,9 % (octobre 2026). v2 : 19,94 % (novembre 2026).
+    rules: { ...clone(ACCESUD_COUNTING), interim: { ifmEnabled: false, iccpEnabled: false, ifmPct: 10, iccpPct: 10 }, net: { contributionsPct: COTIS_REF } },
   },
   adecco: provisionalAgency('Adecco'),     // en attente : relevé détaillé + bulletin d'un collègue
   manpower: provisionalAgency('Manpower'), // aucun document pour l'instant
@@ -1498,7 +1502,7 @@ document.addEventListener('submit', async (ev) => {
     const p = defaultPayParams('2000-01-01', cents);
     const m0 = identity(null);
     const prof = Object.fromEntries(Object.entries({ nom: m0.nom, tel: normPhone(m0.tel) || m0.tel, matricule: m0.matricule, agenceNom: f.agency.value === 'autre' ? m0.agenceNom : '' }).filter(([, v]) => v));
-    store.data = { name: tidy(f.elements.name.value), profile: prof, params: [p], shifts: [], slips: {}, interim: true, agency: f.agency.value, rulesV: 9, history: [] };
+    store.data = { name: tidy(f.elements.name.value), profile: prof, params: [p], shifts: [], slips: {}, interim: true, agency: f.agency.value, rulesV: 10, history: [] };
     applyAgency(store.data);
     save();
     if (identityOk() || Object.keys(identityErrors(identity())).length) { go('mois'); return; }
@@ -1724,7 +1728,7 @@ async function exportPdf() {
     styles: { fontSize: 7.5, cellPadding: 1.2 }, headStyles: { fillColor: [20, 54, 92] }, columnStyles: { 8: { cellWidth: 80 } },
     didParseCell: (c) => { const r = rows[c.row.index]; if (c.section !== 'body' || !r) return; if (r.kind === 'week') { c.cell.styles.fillColor = [232, 238, 245]; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'month') { c.cell.styles.fillColor = [20, 54, 92]; c.cell.styles.textColor = 255; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'rest') c.cell.styles.textColor = 150; } });
   const p = m.pay; const eur = (c) => euros(c).replace(/ /g, ' ');
-  doc.autoTable({ head: [['Salaire estimé', 'Base', 'Montant']], body: [...p.lines.map((l) => [l.label, l.base || '', eur(l.amountCents)]), ['Total brut estimé', '', eur(p.grossCents)], ['Cotisations estimées', '', '- ' + eur(p.contributionsCents)], ['Net estimé avant impôt', '', eur(p.netBeforeTaxCents)]], styles: { fontSize: 8 }, headStyles: { fillColor: [20, 54, 92] }, tableWidth: 150 });
+  doc.autoTable({ head: [['Salaire estimé', 'Base', 'Montant']], body: [...p.lines.map((l) => [l.label, l.base || '', eur(l.amountCents)]), ['Total brut estimé', '', eur(p.grossCents)], ['Cotisations estimées', String(m.paramsUsed.net.contributionsPct).replace('.', ',') + ' % du brut', '- ' + eur(p.contributionsCents)], ['Net estimé avant impôt', '', eur(p.netBeforeTaxCents)]], styles: { fontSize: 8 }, headStyles: { fillColor: [20, 54, 92] }, tableWidth: 150 });
   doc.setFontSize(7); doc.text((reliabilityOf(m.paramsUsed).provisional ? 'ESTIMATION PROVISOIRE : règles de paie de l\'agence non vérifiées. ' : '') + 'Estimation indicative sans valeur contractuelle : ce n\'est pas une promesse de salaire, un écart avec la paie réelle est possible. Seuls le bulletin de paie et le contrat de mission font foi.', 12, doc.lastAutoTable.finalY + 6);
   await download(exportFileName(m, name, 'pdf'), doc.output('blob'));
 }
@@ -1751,6 +1755,19 @@ function migrate() {
   if (d.rulesV < 9) {
     for (const p of d.params) { if (!p.agency) { p.agency = d.agency || 'autre'; p.agencyVersion = d.agencyVersion || 0; p.custom = !!d.custom; } if (!p.indemnities) p.indemnities = []; }
     d.history = d.history || []; delete d.custom; delete d.agencyVersion; d.rulesV = 9; changed = true;
+  }
+  // v10 : cotisations 19,94 % (bulletin Accesud de novembre 2026). Remplace l'ancien taux PAR DÉFAUT de l'agence, même si
+  // d'autres réglages ont été modifiés (prime ajoutée…) ; un taux choisi à la main par la personne est conservé.
+  if (d.rulesV < 10) {
+    const OLD = { accesud: 17.9, adecco: 22, manpower: 22 }; const done = [];
+    for (const p of d.params) {
+      if (OLD[p.agency] != null && p.net && p.net.contributionsPct === OLD[p.agency]) {
+        done.push(`${AGENCIES[p.agency].name} (réglages du ${p.validFrom}) : ${fr(OLD[p.agency])} % → ${fr(COTIS_REF)} %`);
+        p.net.contributionsPct = COTIS_REF; if (!p.custom) p.agencyVersion = AGENCIES[p.agency].version;
+      }
+    }
+    if (done.length) d.history = (d.history || []).concat({ at: Date.now(), what: 'Cotisations mises à jour (bulletin de novembre 2026)', changes: done }).slice(-100);
+    d.rulesV = 10; changed = true;
   }
   // Mise à jour automatique quand les règles d'une agence sont complétées, sauf réglages modifiés par la personne.
   for (const p of d.params) {

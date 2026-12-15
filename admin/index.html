@@ -45,6 +45,7 @@ label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14.5p
 table{width:100%;border-collapse:collapse;font-size:14.5px}th,td{text-align:left;padding:8px 6px;border-top:1px solid var(--line)}th{color:var(--mut);font-weight:600}
 .login{max-width:420px;margin:8vh auto}.pre{white-space:pre-wrap;word-break:break-word;font-size:13px;color:var(--mut)}
 code{background:var(--card2);padding:2px 6px;border-radius:6px;word-break:break-all}
+code.key{font-size:17px;letter-spacing:1px;user-select:all}.mfa{border-top:1px solid var(--line,#2a3550);margin-top:12px;padding-top:8px}.mfa ol{padding-left:20px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
 </head>
@@ -87,7 +88,7 @@ const FEATURES = [
   ['sauvegarde', 'Copie de secours', 'Sauvegarde et restauration d\'un fichier sur le téléphone.'],
   ['statistiques', 'Mesure d\'activité', 'Le serveur cesse d\'enregistrer l\'activité et les appareils (les comptes restent dans le registre).', true],
 ];
-const ACTIONS = { connexion_admin: 'Connexion administrateur', arret_general: 'ARRÊT GÉNÉRAL', reactivation: 'Réactivation', interrupteurs: 'Interrupteurs modifiés', message_maintenance: 'Message de maintenance modifié', configuration: 'Configuration', compte_suspendu: 'Compte suspendu', compte_reactive: 'Compte réactivé', export_registre_csv: 'Export du registre (CSV)', export_registre_excel: 'Export du registre (Excel)', consultation_fiche: 'Consultation d\'une fiche', contact_confidentialite: 'Contact Confidentialité modifié' };
+const ACTIONS = { connexion_admin: 'Connexion administrateur', arret_general: 'ARRÊT GÉNÉRAL', reactivation: 'Réactivation', interrupteurs: 'Interrupteurs modifiés', message_maintenance: 'Message de maintenance modifié', configuration: 'Configuration', compte_suspendu: 'Compte suspendu', compte_reactive: 'Compte réactivé', export_registre_csv: 'Export du registre (CSV)', export_registre_excel: 'Export du registre (Excel)', consultation_fiche: 'Consultation d\'une fiche', contact_confidentialite: 'Contact Confidentialité modifié', mfa_activation_demarree: 'Double authentification : activation commencée', mfa_activee: 'Double authentification activée', mfa_revoquee: 'Double authentification : clé révoquée', mfa_tentative_supprimee: 'Double authentification : activation non terminée supprimée', mfa_recuperation: 'Double authentification : clés retirées (récupération Supabase)' };
 const SECTIONS = [['vue', 'Vue d\'ensemble'], ['controle', 'Contrôle'], ['fonctions', 'Fonctionnalités'], ['users', 'Utilisateurs'], ['stats', 'Statistiques'], ['partages', 'Partages'], ['journal', 'Journal'], ['params', 'Paramètres']];
 const S = { view: 'vue', me: null, stats: null, q: { search: '', filter: 'tous', sort: 'created_at', dir: 'desc', page: 1, size: 25 }, users: null, logPage: 1, logs: null, mfaStep: null };
 const $ = (s) => document.querySelector(s);
@@ -133,8 +134,74 @@ async function enter(isLogin) {
     S.mfaStep = null; await loadStats(); render();
   } catch (e) { S.me = null; render(); toast(errText(e), true); }
 }
+/* ---------- Export CSV sûr (injection de formules, CSV/formula injection) ----------
+   Un tableur (Excel, LibreOffice, Google Sheets) exécute comme une FORMULE une cellule qui commence par = + - @
+   (ou leurs équivalents pleine largeur), même précédée d'une tabulation, d'un retour chariot ou d'espaces.
+   Règles, appliquées UNIQUEMENT au fichier exporté (le registre Supabase n'est jamais modifié) :
+   1. caractères de contrôle invisibles retirés (sauf tabulation et retours à la ligne, protégés par les guillemets) ;
+   2. cellule dangereuse → précédée d'une apostrophe ' (le tableur l'affiche comme du texte) ;
+      exception : un nombre ou un téléphone simple (« +44 7911 123456 », « -12,5 ») n'est pas une formule et reste intact ;
+   3. TOUTES les cellules entre guillemets, guillemets internes doublés : les ; , retours à la ligne et " ne cassent
+      plus les colonnes ni les lignes. */
+const CSV_DANGER = /^[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]/;
+const CSV_PLAIN_NUMBER = /^[+-]?\d[\d .,()\/]*$/;
+function csvCell(v) {
+  let s = String(v ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+  const first = s.replace(/^[\s\u00A0\u2000-\u200B\u3000\uFEFF]+/, ''); // premier caractère visible
+  const risky = /^[\t\r\n]/.test(s) || CSV_DANGER.test(first);
+  if (risky && !CSV_PLAIN_NUMBER.test(s.trim())) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+/* ---------- Double authentification (TOTP) ----------
+   La clé n'existe qu'en mémoire (S.mfa) le temps de l'activation : jamais écrite dans le stockage du téléphone, ni dans
+   le journal, ni dans la console. Elle est effacée dès que l'activation est validée ou annulée. */
+const groupKey = (k) => k.replace(/(.{4})/g, '$1 ').trim();
+/** Le QR de Supabase arrive sous la forme « data:image/svg+xml;utf-8,<svg …> » NON encodé : on l'encode avant de
+ *  l'utiliser comme image (sinon guillemets et # cassent l'image et du code s'affiche à l'écran). */
+function qrSrc(q) {
+  if (!q) return ''; const i = q.indexOf(',');
+  if (q.startsWith('data:image/svg+xml') && !/;base64,/.test(q.slice(0, i + 1))) return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(q.slice(i + 1));
+  return q;
+}
+function mfaSetup() { const m = S.mfa;
+  return `<div class="mfa"><h3>Activer la double authentification</h3>
+    <p class="small"><b>Avec ce seul téléphone</b> (recommandé) :</p>
+    <ol class="small"><li>Touchez <b>Copier la clé</b>.</li>
+      <li>Ouvrez votre application d'authentification (par exemple Google Authenticator), puis ajoutez un compte <b>en saisissant une clé</b> (dans Google Authenticator : bouton <b>+</b>, puis « Saisir une clé de configuration » ; le libellé peut varier selon la version).</li>
+      <li>Nom du compte : <b>MES HEURES</b> (ou ce que vous voulez). Clé : <b>collez-la</b>. Type : <b>basée sur l'heure</b> (TOTP). Si l'application demande plus : <b>6 chiffres</b>, <b>30 secondes</b>, algorithme <b>SHA1</b>.</li>
+      <li>Revenez ici et tapez le code à 6 chiffres affiché, puis <b>Valider</b>.</li></ol>
+    <p class="small">Compte : <b>${esc(m.account)}</b> · Service : <b>MES HEURES</b></p>
+    <p>Clé secrète : <code class="key" id="mfakey">${esc(groupKey(m.secret))}</code></p>
+    <div class="row"><button class="btn soft" data-a="mfacopy">Copier la clé</button><a class="btn line" href="${esc(m.uri)}" rel="noopener">Ouvrir l'application d'authentification</a></div>
+    <p class="small">« Ouvrir l'application » est facultatif : cela ne fonctionne que si votre téléphone et votre application le permettent. Sinon, utilisez la clé copiée.</p>
+    <details><summary class="small">Autre appareil : code QR à scanner</summary><img id="mfaqr" alt="Code QR de double authentification" width="200" height="200" style="background:#fff;border-radius:8px;padding:6px;margin-top:8px"></details>
+    <form id="f-enroll" class="row"><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="Code à 6 chiffres" required style="flex:1"><button class="btn">Valider</button></form>
+    <p class="small">Tant que le code n'est pas validé, la double authentification <b>n'est pas activée</b>. Gardez cette clé secrète : ne la montrez à personne et ne la photographiez pas.</p>
+    <button class="btn line" data-a="mfacancel">Annuler</button></div>`; }
+/** Supprime les activations jamais terminées (clés abandonnées, potentiellement vues) avant d'en créer une nouvelle. */
+async function dropPending() {
+  const { data, error } = await sb.auth.mfa.listFactors(); if (error) throw error;
+  const pending = (data?.all || []).filter((f) => f.status !== 'verified');
+  for (const f of pending) { const r = await sb.auth.mfa.unenroll({ factorId: f.id }); if (r.error) throw r.error; }
+  return pending.length;
+}
+async function startMfa() {
+  const dropped = await dropPending();
+  const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'MES HEURES ' + new Date().toISOString().slice(0, 16), issuer: 'MES HEURES' });
+  if (error) throw error;
+  S.mfa = { id: data.id, secret: data.totp.secret, uri: data.totp.uri, qr: data.totp.qr_code, account: S.me?.email || '' };
+  render();
+  if (dropped) toast(`${dropped} ancienne activation non terminée supprimée : nouvelle clé générée.`);
+}
+async function cancelMfa() { const id = S.mfa?.id; S.mfa = null; render(); if (id) { try { await sb.auth.mfa.unenroll({ factorId: id }); } catch (e) {} } }
+/** Après validation d'une NOUVELLE clé (remplacement), les anciennes clés vérifiées sont révoquées (exige déjà aal2). */
+async function revokeOthers(keepId) {
+  const { data } = await sb.auth.mfa.listFactors(); let n = 0;
+  for (const f of (data?.all || [])) if (f.id !== keepId) { const r = await sb.auth.mfa.unenroll({ factorId: f.id }); if (!r.error) n++; }
+  return n;
+}
 /** Sortie : la connexion propre au centre est fermée ; celle de l'application n'est jamais fermée d'ici. */
-async function leaveSession() { if (SHARED) { sb = OWN; SHARED = false; } else await sb.auth.signOut(); S.me = null; S.mfaStep = null; }
+async function leaveSession() { if (S.mfa) await cancelMfa(); if (SHARED) { sb = OWN; SHARED = false; } else await sb.auth.signOut(); S.me = null; S.mfaStep = null; }
 async function loadStats() { S.stats = await rpc('admin_stats'); }
 function vLogin() {
   if (S.mfaStep === 'challenge') return `<form class="card login" id="f-mfa"><h2>Double authentification</h2><p class="small">Entrez le code à 6 chiffres affiché par votre application d'authentification.</p><label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><button class="btn">Valider</button><button type="button" class="btn line" data-a="logout">Annuler</button></form>`;
@@ -231,7 +298,8 @@ V.journal = () => { const l = S.logs;
     <div class="row"><button class="btn line" data-a="lprev" ${S.logPage > 1 ? '' : 'disabled'}>‹ Plus récents</button><button class="btn line" data-a="lnext" ${l && S.logPage * 50 < l.total ? '' : 'disabled'}>Plus anciens ›</button></div></section>`; };
 V.params = () => { const me = S.me || {}; const c = (S.stats || {}).config || {};
   return `<section class="card"><h2>Mon accès</h2><p>Connecté : <b>${esc(me.email)}</b></p><p class="small">Double authentification : ${me.mfa ? '<span class="badge ok">activée</span>' : '<span class="badge warn">non activée</span>'}</p>
-    ${me.mfa ? '' : `<p class="small">Recommandé : avec une application comme Google Authenticator, un code à 6 chiffres sera demandé en plus du mot de passe. Le serveur refuse alors toute action d'administration sans ce code.</p><button class="btn soft" data-a="mfa">Activer la double authentification</button><div id="mfabox"></div>`}
+    ${S.mfa ? mfaSetup() : me.mfa ? `<p class="small">Un code à 6 chiffres est demandé à chaque connexion ; le serveur refuse toute action d'administration sans lui.</p><button class="btn line" data-a="mfa">Remplacer ma clé (nouveau téléphone…)</button>`
+      : `<p class="small">Recommandé : avec une application comme Google Authenticator, un code à 6 chiffres sera demandé en plus du mot de passe. Le serveur refuse alors toute action d'administration sans ce code.</p><button class="btn soft" data-a="mfa">Activer la double authentification</button>`}
     <p class="small">${SHARED ? 'Connexion partagée avec l\'application Mes heures de ce téléphone.' : 'Connexion propre au centre d\'administration.'}</p>
     <button class="btn line" data-a="logout">${SHARED ? (FROM_APP ? 'Revenir à Mes heures' : 'Fermer l\'administration') : 'Se déconnecter'}</button></section>
   <form class="card" id="f-contact"><h2>Contact de la page Confidentialité</h2><p class="small">Adresse affichée aux utilisateurs pour leurs questions et demandes sur leurs données.</p><label>Adresse de contact<input name="contact" type="email" value="${esc(c.contact || '')}" placeholder="adresse@exemple.fr"></label><button class="btn soft">Enregistrer</button></form>
@@ -245,6 +313,7 @@ function render() {
   const [st, cls] = appState((S.stats || {}).config); $('#hstate').innerHTML = `<span class="status ${cls}">${st}</span>`;
   $('#nav').innerHTML = SECTIONS.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}">${esc(l)}</button>`).join('');
   $('#main').innerHTML = V[S.view]();
+  const qr = $('#mfaqr'); if (qr && S.mfa) qr.src = qrSrc(S.mfa.qr); // image posée par propriété, jamais dans du HTML
 }
 async function go(v) {
   S.view = v; render(); window.scrollTo(0, 0);
@@ -308,8 +377,7 @@ document.addEventListener('click', async (ev) => {
     if (a === 'csv' || a === 'excel') {
       toast('Préparation de l\'export…'); const rows = await allRows(); const stamp = new Date().toISOString().slice(0, 10);
       if (a === 'csv') {
-        const cell = (v) => { const s = String(v ?? ''); return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-        const csv = '﻿' + [COLS.map(([, l]) => l).join(';'), ...rows.map((r) => COLS.map(([k]) => cell(r[k])).join(';'))].join('\r\n');
+        const csv = '﻿' + [COLS.map(([, l]) => csvCell(l)).join(';'), ...rows.map((r) => COLS.map(([k]) => csvCell(r[k])).join(';'))].join('\r\n');
         download(`registre-mes-heures-${stamp}.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
       } else {
         await loadXlsx(); const ws = XLSX.utils.aoa_to_sheet([COLS.map(([, l]) => l), ...rows.map((r) => COLS.map(([k]) => r[k] ?? ''))]); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Registre');
@@ -322,10 +390,11 @@ document.addEventListener('click', async (ev) => {
       if (!(await ask('Restaurer cette configuration ?', '<p>L\'arrêt général, le message et les interrupteurs reviennent à l\'état d\'avant cette action. La restauration est elle-même inscrite au journal.</p>', 'Restaurer'))) return;
       await rpc('admin_restore_config', { p_log_id: +b.dataset.id }); await loadStats(); S.logs = await rpc('admin_log_list', { p_page: S.logPage, p_size: 50 }); render(); toast('Configuration restaurée.');
     }
-    if (a === 'mfa') {
-      const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Mes heures admin ' + Date.now() }); if (error) throw error;
-      S.enroll = data.id;
-      $('#mfabox').innerHTML = `<p class="small">1. Scannez ce code avec votre application d'authentification (ou saisissez la clé).</p><img src="${data.totp.qr_code}" alt="Code QR de double authentification" style="width:200px;height:200px;background:#fff;border-radius:8px"><p class="small">Clé : <code>${esc(data.totp.secret)}</code></p><form id="f-enroll" class="row"><input name="code" inputmode="numeric" maxlength="6" placeholder="Code à 6 chiffres" required style="flex:1"><button class="btn">2. Valider</button></form>`;
+    if (a === 'mfa') await startMfa();
+    if (a === 'mfacancel') await cancelMfa();
+    if (a === 'mfacopy' && S.mfa) {
+      try { await navigator.clipboard.writeText(S.mfa.secret); toast('Clé copiée. Collez-la dans votre application d\'authentification.'); }
+      catch (e) { const r = document.createRange(); r.selectNodeContents($('#mfakey')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast('Copie automatique impossible : la clé est sélectionnée, utilisez « Copier » du téléphone.', true); }
     }
   } catch (e) { toast(errText(e), true); }
 });
@@ -350,11 +419,20 @@ document.addEventListener('submit', async (ev) => {
       await enter(true);
     }
     if (f.id === 'f-mfa' || f.id === 'f-enroll') {
-      let factorId = S.enroll;
+      const code = f.code.value.replace(/\D/g, '');
+      if (code.length !== 6) throw new Error('Le code comporte 6 chiffres.');
+      let factorId = S.mfa?.id; const replacing = f.id === 'f-enroll' && !!S.me?.mfa;
       if (f.id === 'f-mfa') { const { data } = await sb.auth.mfa.listFactors(); factorId = data?.totp?.[0]?.id; }
-      const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code: f.code.value.trim() }); if (error) throw new Error('Code incorrect ou expiré.');
-      S.enroll = null; if (f.id === 'f-enroll') toast('Double authentification activée.');
+      if (!factorId) throw new Error('Aucune activation en cours : recommencez.');
+      const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code });
+      if (error) throw new Error('Code incorrect ou expiré. Tapez le code actuellement affiché (il change toutes les 30 secondes).');
+      if (f.id === 'f-enroll') {
+        S.mfa = null; // la clé est effacée de la mémoire dès la validation
+        const old = replacing ? await revokeOthers(factorId) : 0;
+        toast(old ? 'Nouvelle clé activée ; l\'ancienne est révoquée.' : 'Double authentification activée.');
+      }
       await enter(f.id === 'f-mfa');
+      if (f.id === 'f-enroll' && !S.me?.mfa) toast('Le serveur ne confirme pas l\'activation : recommencez.', true);
     }
     if (f.id === 'f-msg') {
       const eta = f.eta.value ? new Date(f.eta.value).toISOString() : null; const c = S.stats.config;

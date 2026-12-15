@@ -54,3 +54,14 @@ Supabase → SQL Editor : `update public.app_config set maintenance = true where
 3. Retour arrière éventuel : `serveur/v22-retour-arriere.sql` (garde les données saisies).
 Si l'application v22 est publiée avant ce script, personne n'est bloqué : les informations saisies restent sur le
 téléphone et partent automatiquement dès que le script a été lancé.
+
+## v24 : double authentification
+- Activation : centre d'administration → Paramètres → « Activer la double authentification ». Depuis un seul
+  téléphone, il suffit de copier la clé et de l'ajouter à l'application d'authentification en saisie manuelle
+  (TOTP, 6 chiffres, 30 s). Le QR code ne sert que pour un autre appareil. La double authentification n'est active
+  qu'après la validation d'un code à 6 chiffres par le serveur.
+- Une activation commencée et non validée est supprimée à la tentative suivante, avec une nouvelle clé.
+- Journal (facultatif) : `serveur/v24-mfa-journal.sql`, additif, une seule transaction, retour arrière
+  `serveur/v24-retour-arriere.sql`. Il inscrit les étapes au journal d'administration, jamais la clé.
+- Téléphone perdu : `serveur/mfa-recuperation.sql`, à lancer depuis le tableau de bord Supabase (remplacer
+  `VOTRE_EMAIL`), puis réactiver tout de suite. Il n'existe pas de codes de récupération dans Supabase.

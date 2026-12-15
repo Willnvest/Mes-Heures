@@ -1298,7 +1298,7 @@ function buildReleveSheet(m, employeeName, notes = {}) {
     for (const l of m.pay.lines)
         aoa.push([l.label, l.base ?? '', '', '', '', '', '', l.amountCents / 100]);
     aoa.push(['Total brut estimé', '', '', '', '', '', '', m.pay.grossCents / 100]);
-    aoa.push(['Cotisations estimées', '', '', '', '', '', '', -m.pay.contributionsCents / 100]);
+    aoa.push(['Cotisations estimées', `${String(m.paramsUsed.net.contributionsPct).replace('.', ',')} % du brut`, '', '', '', '', '', -m.pay.contributionsCents / 100]);
     aoa.push(['Net estimé avant impôt', '', '', '', '', '', '', m.pay.netBeforeTaxCents / 100]);
     aoa.push([]);
     aoa.push(['Estimation non contractuelle — seul le bulletin de paie fait foi.']);
