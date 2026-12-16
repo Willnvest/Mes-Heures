@@ -88,7 +88,7 @@ const FEATURES = [
   ['sauvegarde', 'Copie de secours', 'Sauvegarde et restauration d\'un fichier sur le téléphone.'],
   ['statistiques', 'Mesure d\'activité', 'Le serveur cesse d\'enregistrer l\'activité et les appareils (les comptes restent dans le registre).', true],
 ];
-const ACTIONS = { connexion_admin: 'Connexion administrateur', arret_general: 'ARRÊT GÉNÉRAL', reactivation: 'Réactivation', interrupteurs: 'Interrupteurs modifiés', message_maintenance: 'Message de maintenance modifié', configuration: 'Configuration', compte_suspendu: 'Compte suspendu', compte_reactive: 'Compte réactivé', export_registre_csv: 'Export du registre (CSV)', export_registre_excel: 'Export du registre (Excel)', consultation_fiche: 'Consultation d\'une fiche', contact_confidentialite: 'Contact Confidentialité modifié', mfa_activation_demarree: 'Double authentification : activation commencée', mfa_activee: 'Double authentification activée', mfa_revoquee: 'Double authentification : clé révoquée', mfa_tentative_supprimee: 'Double authentification : activation non terminée supprimée', mfa_recuperation: 'Double authentification : clés retirées (récupération Supabase)' };
+const ACTIONS = { connexion_admin: 'Connexion administrateur', arret_general: 'ARRÊT GÉNÉRAL', reactivation: 'Réactivation', interrupteurs: 'Interrupteurs modifiés', message_maintenance: 'Message de maintenance modifié', configuration: 'Configuration', compte_suspendu: 'Compte suspendu', compte_reactive: 'Compte réactivé', export_registre_csv: 'Export du registre (CSV)', export_registre_excel: 'Export du registre (Excel)', consultation_fiche: 'Consultation d\'une fiche', contact_confidentialite: 'Contact Confidentialité modifié', mfa_activation_demarree: 'Double authentification : activation commencée', mfa_activee: 'Double authentification activée', mfa_revoquee: 'Double authentification : clé révoquée', mfa_tentative_supprimee: 'Double authentification : activation non terminée supprimée', mfa_recuperation: 'Double authentification : clés retirées (récupération Supabase)', restauration_version: 'Restauration de la dernière version stable' };
 const SECTIONS = [['vue', 'Vue d\'ensemble'], ['controle', 'Contrôle'], ['fonctions', 'Fonctionnalités'], ['users', 'Utilisateurs'], ['stats', 'Statistiques'], ['partages', 'Partages'], ['journal', 'Journal'], ['params', 'Paramètres']];
 const S = { view: 'vue', me: null, stats: null, q: { search: '', filter: 'tous', sort: 'created_at', dir: 'desc', page: 1, size: 25 }, users: null, logPage: 1, logs: null, mfaStep: null };
 const $ = (s) => document.querySelector(s);
@@ -260,7 +260,9 @@ V.controle = () => { const c = (S.stats || {}).config || {}; const [st, cls] = a
 V.fonctions = () => { const c = (S.stats || {}).config || {}; const f = c.flags || {}; const offs = FEATURES.filter(([k]) => f[k] === false).length;
   return `<section class="card"><h2>Interrupteurs par fonctionnalité</h2><p class="small">Vert = disponible, rouge = désactivé. Effet en moins d'une minute, sans nouvelle publication. Le centre d'administration, la sécurité du serveur et la suppression de compte ne peuvent pas être désactivés.</p>
     ${FEATURES.map(([k, l, d, srv]) => `<div class="ln"><div><b>${esc(l)}</b><small>${esc(d)}${srv ? ' · contrôlé côté serveur' : ''}</small></div><label class="sw" aria-label="${esc(l)}"><input type="checkbox" data-flag="${k}" ${f[k] === false ? '' : 'checked'}><span></span></label></div>`).join('')}
-    <button class="btn soft" data-a="allon" ${offs ? '' : 'disabled'}>Tout réactiver</button></section>`; };
+    <button class="btn soft" data-a="allon" ${offs ? '' : 'disabled'}>Tout réactiver</button></section>
+  <section class="card"><h2>Moteur de paie détaillé</h2><p class="small">Éteint : cotisations au taux global (calcul de la v24). Allumé : cotisations ligne par ligne (retraite, CSG/CRDS, prévoyance, santé, exonération des heures sup), calibrées sur les bulletins Accesud ; modèle provisoire signalé pour les autres agences. Aucune donnée n'est modifiée : on peut l'éteindre à tout moment.</p>
+    <div class="ln"><div><b>Calcul détaillé des cotisations</b><small>${f.moteur_detaille === true ? 'Allumé pour tous les utilisateurs' : 'Éteint (calcul v24)'}</small></div><label class="sw" aria-label="Moteur de paie détaillé"><input type="checkbox" data-optin="moteur_detaille" ${f.moteur_detaille === true ? 'checked' : ''}><span></span></label></div></section>`; };
 V.users = () => { const q = S.q; const u = S.users; const pages = u ? Math.max(1, Math.ceil(u.total / q.size)) : 1;
   return `<section class="card"><h2>Registre des utilisateurs</h2>
     <form id="f-search" class="row"><input name="search" placeholder="Nom, prénom, e-mail, téléphone, n° d'intérimaire, agence" value="${esc(q.search)}" style="flex:1 1 220px"><button class="btn">Rechercher</button></form>
@@ -302,9 +304,60 @@ V.params = () => { const me = S.me || {}; const c = (S.stats || {}).config || {}
       : `<p class="small">Recommandé : avec une application comme Google Authenticator, un code à 6 chiffres sera demandé en plus du mot de passe. Le serveur refuse alors toute action d'administration sans ce code.</p><button class="btn soft" data-a="mfa">Activer la double authentification</button>`}
     <p class="small">${SHARED ? 'Connexion partagée avec l\'application Mes heures de ce téléphone.' : 'Connexion propre au centre d\'administration.'}</p>
     <button class="btn line" data-a="logout">${SHARED ? (FROM_APP ? 'Revenir à Mes heures' : 'Fermer l\'administration') : 'Se déconnecter'}</button></section>
+  ${vRestore()}
   <form class="card" id="f-contact"><h2>Contact de la page Confidentialité</h2><p class="small">Adresse affichée aux utilisateurs pour leurs questions et demandes sur leurs données.</p><label>Adresse de contact<input name="contact" type="email" value="${esc(c.contact || '')}" placeholder="adresse@exemple.fr"></label><button class="btn soft">Enregistrer</button></form>
   <section class="card"><h2>Liens utiles</h2><p><a href="${APP_URL}" target="_blank" rel="noopener">Application Mes heures</a> · <a href="https://supabase.com/dashboard/project/mrkplkaornwpowbfyhhy" target="_blank" rel="noopener">Projet Supabase</a></p>
     <p class="small">Secours si ce centre est inaccessible : Supabase → SQL Editor → <code>update public.app_config set maintenance = true where id = 1;</code> (arrêt) ou <code>… = false …</code> (réactivation).</p></section>`; };
+
+/* ---------- Restauration de la dernière version stable (fonction serveur « restauration ») ----------
+   Le serveur vérifie lui-même : administrateur + double authentification ; il ne touche jamais à la base de données. */
+const CIBLE = /\/mes-heures-preprod\//i.test(location.pathname) ? 'preproduction' : 'production';
+async function restoreCall(action, extra) {
+  const { data, error } = await sb.functions.invoke('restauration', { body: { action, cible: CIBLE, ...(extra || {}) } });
+  if (error) { let d = null; try { d = await error.context.json(); } catch (e) {} const err = new Error(d?.message || 'Fonction de restauration injoignable (non installée sur Supabase ?).'); err.code = d?.erreur; throw err; }
+  return data;
+}
+const short = (c) => (c ? String(c).slice(0, 7) : '—');
+const INTEG = { ok: ['ok', 'intègre (empreinte vérifiée)'], introuvable: ['bad', 'introuvable dans le dépôt'], alteree: ['bad', 'empreinte différente : bloquée'], inconnue: ['warn', 'non vérifiée'] };
+const MECA = { disponible: ['ok', 'disponible'], jeton_absent: ['bad', 'indisponible : secret GITHUB_TOKEN absent dans Supabase'], droits_insuffisants: ['bad', 'indisponible : le jeton GitHub n\'a pas le droit d\'écrire'], bloque: ['bad', 'bloquée (sauvegarde non intègre)'], indisponible: ['bad', 'indisponible'] };
+function vRestore() { const r = S.rest; const me = S.me || {};
+  const head = `<section class="card" id="restcard"><h2>Restaurer la dernière version stable</h2><p class="small">Republie le code de la version stable sauvegardée pour tous les téléphones. ${CIBLE === 'preproduction' ? '<b>Site de PRÉPRODUCTION.</b> ' : ''}Les comptes, heures, réglages, journaux et la double authentification ne sont jamais touchés.</p>`;
+  if (!r) return head + `<p class="small">${S.restErr ? esc(S.restErr) : 'Vérification en cours…'}</p><button class="btn line" data-a="restcheck">Vérifier</button></section>`;
+  const [ic, it] = INTEG[r.integrite] || INTEG.inconnue; const [mc, mt] = MECA[r.mecanisme] || MECA.indisponible; const p = r.publiee || {};
+  const row = (l, v) => `<div class="ln"><span class="small">${l}</span><b style="text-align:right">${v}</b></div>`;
+  const can = r.mecanisme === 'disponible' && me.mfa && !p.estStable && !S.restBusy;
+  return head + row('Version publiée', `${esc(p.version || '?')} <small>(${esc(p.cache || '?')}, commit ${esc(short(p.commit))})</small>`)
+    + row('Version stable sauvegardée', `${esc(r.stable.version)} <small>(commit ${esc(short(r.stable.commit))})</small>`)
+    + row('Date de sauvegarde', esc(new Date(r.stable.date + 'T12:00:00').toLocaleDateString('fr-FR')))
+    + row('Intégrité de la sauvegarde', `<span class="badge ${ic}">${esc(it)}</span>`)
+    + row('Mécanisme de restauration', `<span class="badge ${mc}">${esc(mt)}</span>`)
+    + (p.estStable ? '<p class="small"><span class="badge ok">La version stable est celle qui est en ligne.</span></p>' : '')
+    + (!me.mfa ? '<p class="small">Activez d\'abord la double authentification : le serveur l\'exige pour restaurer.</p>' : '')
+    + (S.restMsg ? `<p class="small">${S.restMsg}</p>` : '')
+    + `<div class="row"><button class="btn line" data-a="restcheck">Vérifier</button><button class="btn red" data-a="restgo" ${can ? '' : 'disabled'}>Restaurer la dernière version stable</button></div></section>`; }
+async function restCheck() { S.restErr = null; try { S.rest = await restoreCall('etat'); } catch (e) { S.rest = null; S.restErr = e.message; } if (S.view === 'params') render(); }
+async function restGo() {
+  const r = S.rest; if (!r) return;
+  const ok = await ask('Restaurer la dernière version stable ?', `<p>Ce qui va se passer :</p><ul class="small">
+    <li>Le code de l'application revient à la version <b>${esc(r.stable.version)}</b> du ${esc(new Date(r.stable.date + 'T12:00:00').toLocaleDateString('fr-FR'))}, pour tous les téléphones, en 1 à 5 minutes.</li>
+    <li>Les fonctions ajoutées depuis cette version disparaissent de l'application (dont le nouveau calcul détaillé du salaire, qui revient au taux global).</li>
+    <li><b>Aucune donnée n'est supprimée</b> : comptes, heures, salaires, réglages, profils, journaux et double authentification sont conservés.</li>
+    <li>Ce centre d'administration reste à jour. L'opération est inscrite au journal. Elle n'efface pas l'historique : la version actuelle reste récupérable.</li></ul>`, 'Restaurer', true, 'RESTAURER');
+  if (!ok) return;
+  S.restBusy = true; S.restMsg = 'Restauration en cours : vérification de la sauvegarde puis republication…'; render();
+  try {
+    const res = await restoreCall('restaurer', { confirmation: 'RESTAURER' });
+    if (res.journal === false) toast('Attention : la restauration est faite mais le journal n\'a pas pu être écrit.', true);
+    S.restMsg = res.resultat === 'deja_en_place' ? 'La version stable était déjà en ligne : rien à republier.' : `Republiée (commit ${esc(short(res.commit))}). Vérification de la version réellement reçue par les téléphones…`; render();
+    for (let i = 0; i < 36; i++) { // jusqu'à 6 minutes : GitHub Pages met en général 1 à 3 minutes
+      await new Promise((ok2) => setTimeout(ok2, 10000)); await restCheck();
+      if (S.rest?.publiee?.estStable) { S.restMsg = '<span class="badge ok">Restauration vérifiée</span> : le site sert la version stable. Les téléphones la reçoivent à leur prochaine ouverture avec Internet.'; break; }
+      S.restMsg = `Republiée. En attente de GitHub Pages (${(i + 1) * 10} s)…`; render();
+    }
+    if (!S.rest?.publiee?.estStable) S.restMsg = '<span class="badge warn">Non vérifiée</span> : la republication est faite mais le site ne sert pas encore la version stable. Touchez « Vérifier » dans quelques minutes.';
+  } catch (e) { S.restMsg = `<span class="badge bad">Échec</span> : ${esc(e.message)} Rien n'a été restauré.`; }
+  S.restBusy = false; render();
+}
 
 function render() {
   const logged = !!S.me?.admin;
@@ -321,6 +374,7 @@ async function go(v) {
     if (v === 'users') { await loadUsers(); render(); }
     if (v === 'journal') { S.logs = await rpc('admin_log_list', { p_page: S.logPage, p_size: 50 }); render(); }
     if (['vue', 'stats', 'partages', 'controle', 'fonctions'].includes(v)) { await loadStats(); render(); }
+    if (v === 'params') restCheck();
   } catch (e) { toast(errText(e), true); }
 }
 async function loadUsers() { const q = S.q; S.users = await rpc('admin_users', { p_search: q.search, p_filter: q.filter, p_sort: q.sort, p_dir: q.dir, p_page: q.page, p_size: q.size }); }
@@ -344,8 +398,8 @@ document.addEventListener('click', async (ev) => {
   try {
     if (a === 'forgot') {
       const email = $('#f-login')?.email.value.trim(); if (!email) { toast('Indiquez d\'abord votre e-mail.', true); return; }
-      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL }); if (error) throw error;
-      toast('E-mail envoyé : le lien ouvre l\'application Mes heures pour choisir un nouveau mot de passe, valable aussi ici.'); return;
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL }); if (error && !/user not found|not exist/i.test(error.message || '')) throw error;
+      toast('Si un compte existe pour cette adresse, un e-mail vient de partir. Son lien ouvre l\'application Mes heures pour choisir un nouveau mot de passe, valable aussi ici.'); return;
     }
     if (a === 'logout') { if (SHARED && S.me && FROM_APP) { location.href = '../'; return; } await leaveSession(); render(); return; }
     if (a === 'refresh') { await loadStats(); render(); toast('Chiffres actualisés.'); }
@@ -360,7 +414,7 @@ document.addEventListener('click', async (ev) => {
       const r = await setConfig(false, null, null, null, 'réactivation depuis le centre d\'administration');
       const v = r.verifications || {}; toast(`MES HEURES est réactivée. Vérification : base OK, ${n(v.comptes)} comptes, ${n(v.donnees)} jeux de données.`);
     }
-    if (a === 'allon') { if (!(await ask('Tout réactiver ?', '<p>Toutes les fonctionnalités redeviennent disponibles.</p>', 'Tout réactiver'))) return; await setConfig(null, null, S.stats.config.eta, {}, 'tout réactiver'); toast('Toutes les fonctionnalités sont actives.'); }
+    if (a === 'allon') { if (!(await ask('Tout réactiver ?', '<p>Toutes les fonctionnalités redeviennent disponibles.</p>', 'Tout réactiver'))) return; await setConfig(null, null, S.stats.config.eta, ((S.stats.config || {}).flags || {}).moteur_detaille === true ? { moteur_detaille: true } : {}, 'tout réactiver'); toast('Toutes les fonctionnalités sont actives.'); }
     if (a === 'fiche') {
       const u = await rpc('admin_user', { p_id: b.dataset.id }); if (!u) return;
       sb.rpc('admin_log_event', { p_action: 'consultation_fiche', p_details: { user_id: u.user_id, email: u.email } }).then(() => {}, () => {});
@@ -390,6 +444,8 @@ document.addEventListener('click', async (ev) => {
       if (!(await ask('Restaurer cette configuration ?', '<p>L\'arrêt général, le message et les interrupteurs reviennent à l\'état d\'avant cette action. La restauration est elle-même inscrite au journal.</p>', 'Restaurer'))) return;
       await rpc('admin_restore_config', { p_log_id: +b.dataset.id }); await loadStats(); S.logs = await rpc('admin_log_list', { p_page: S.logPage, p_size: 50 }); render(); toast('Configuration restaurée.');
     }
+    if (a === 'restcheck') { S.rest = null; render(); await restCheck(); }
+    if (a === 'restgo') await restGo();
     if (a === 'mfa') await startMfa();
     if (a === 'mfacancel') await cancelMfa();
     if (a === 'mfacopy' && S.mfa) {
@@ -401,6 +457,13 @@ document.addEventListener('click', async (ev) => {
 document.addEventListener('change', async (ev) => {
   const t = ev.target;
   try {
+    if (t.dataset.optin) {
+      const k = t.dataset.optin; const turningOn = t.checked;
+      if (!(await ask(turningOn ? 'Allumer le moteur de paie détaillé ?' : 'Éteindre le moteur de paie détaillé ?', turningOn ? '<p>Tous les utilisateurs verront leurs cotisations calculées ligne par ligne, avec le niveau de fiabilité de l\'estimation. Aucune donnée n\'est modifiée.</p>' : '<p>Retour immédiat au calcul de la v24 (taux global). Aucune donnée n\'est perdue, y compris les acomptes saisis.</p>', turningOn ? 'Allumer' : 'Éteindre'))) { t.checked = !turningOn; return; }
+      const flags = { ...((S.stats.config || {}).flags || {}) }; if (turningOn) flags[k] = true; else delete flags[k];
+      await setConfig(null, null, S.stats.config.eta, flags, `${turningOn ? 'activation' : 'désactivation'} : moteur de paie détaillé`); toast(turningOn ? 'Moteur de paie détaillé allumé.' : 'Moteur de paie détaillé éteint.');
+      return;
+    }
     if (t.dataset.flag) {
       const k = t.dataset.flag; const f = FEATURES.find((x) => x[0] === k); const turningOff = !t.checked;
       if (!(await ask(turningOff ? `Désactiver : ${f[1]} ?` : `Réactiver : ${f[1]} ?`, `<p>${esc(f[2])}</p><p class="small">${turningOff ? 'Les utilisateurs verront un message « temporairement indisponible ». Les autres fonctionnalités continuent normalement.' : 'La fonctionnalité redevient disponible dans la minute.'}</p>`, turningOff ? 'Désactiver' : 'Réactiver', turningOff))) { t.checked = !t.checked; return; }

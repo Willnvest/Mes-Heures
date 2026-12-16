@@ -906,7 +906,7 @@ function computePay(days, totals, p) {
  * en entier (pour un seuil d'heures sup correct) puis seules les journées du
  * mois sont retenues.
  */
-function computeMonth(shifts, params, year, month) {
+function computeMonth(shifts, params, year, month, opts = {}) {
     const first = `${year}-${pad(month)}-01`;
     const last = `${year}-${pad(month)}-${pad(daysInMonth(year, month))}`;
     const from = mondayOf(first);
@@ -916,7 +916,137 @@ function computeMonth(shifts, params, year, month) {
     const days = allDays.filter((d) => inMonth(d.date, year, month));
     const totals = sumTotals(days);
     const p = resolveParams(params, last);
-    return { year, month, totals, days, weeks: groupWeeks(days, params), pay: computePay(days, totals, p), paramsUsed: p };
+    let pay = computePay(days, totals, p);
+    // Moteur détaillé (interrupteur « moteur_detaille ») : ne modifie AUCUNE donnée enregistrée, seulement le calcul affiché.
+    if (opts.detail) {
+        const firstWorked = days.filter((d) => d.paidMin > 0).map((d) => d.date).sort()[0] || null;
+        pay = applyDetailedPayroll(pay, days, totals, p, { year, month, firstWorked, adjust: opts.adjust || null });
+    }
+    return { year, month, totals, days, weeks: groupWeeks(days, params), pay, paramsUsed: p };
+}
+
+/* =====================================================================
+ * MOTEUR DE PAIE DÉTAILLÉ (mission finale, décembre 2026)
+ * Cotisations calculées ligne par ligne sur leurs assiettes réelles, au lieu d'un taux global.
+ * Barèmes datés, par agence, avec source et niveau de fiabilité. Ajouter une agence = ajouter un barème.
+ * ===================================================================== */
+/** Plafond mensuel de la Sécurité sociale (arrêtés annuels ; 2027 : montant annoncé par le BOSS). */
+const PMSS = [['2025-01-01', 392500], ['2026-01-01', 400500], ['2027-01-01', 407500]];
+function pmssCents(dateStr) { let v = null; for (const [d, c] of PMSS) if (dateStr >= d) v = c; return v; }
+/**
+ * Barèmes. Chaque ligne : id, libellé, assiette, taux salarial (%), source, fiabilité.
+ * Assiettes : brut | plafonnee (brut dans la limite du plafond) | heuresHorsHS (€ par heure hors heures sup)
+ *             | csg (98,25 % du brut hors HS + parts patronales prévoyance/santé) | csgHS (98,25 % des HS) | hs (réduction).
+ */
+const BAREMES = {
+    accesud: [{
+        id: 'accesud-2026', du: '2025-01-01', au: '2027-12-31', niveau: 'calibree',
+        nom: 'Accesud : barème lu sur le bulletin d\'octobre 2026',
+        sources: ['bulletin Accesud du 14/10 au 31/10/2026 (détail ligne par ligne)', 'bulletin Accesud de novembre 2026 (totaux)'],
+        // Heures du samedi = « Hrs Sup 150 % » sur le bulletin (27 h en octobre 2026) ; taux majoré arrondi au centime (18,47 €).
+        hs: { categories: ['saturday', 'overtime'], tauxArrondi: true },
+        prevoyancePatronalePct: 0.6527, // non imprimé : 9,20 € / 1 409,63 € (octobre 2026) ; confirmé par la base CSG 909,36 €
+        lignes: [
+            { id: 'prevoyance', libelle: 'Complémentaire incapacité, invalidité, décès', assiette: 'brut', taux: 0.567, fiab: 'bulletin' },
+            { id: 'sante', libelle: 'Complémentaire santé', assiette: 'heuresHorsHS', centsParHeure: 8.75, fiab: 'bulletin', note: 'taux imprimé arrondi (0,087) ; valeur exacte déduite du bulletin d\'octobre 2026' },
+            { id: 'vieillesse_plaf', libelle: 'Retraite : sécurité sociale plafonnée', assiette: 'plafonnee', taux: 6.9, fiab: 'bulletin' },
+            { id: 'vieillesse_deplaf', libelle: 'Retraite : sécurité sociale déplafonnée', assiette: 'brut', taux: 0.4, fiab: 'bulletin' },
+            { id: 'compl_t1', libelle: 'Retraite complémentaire tranche 1', assiette: 'plafonnee', taux: 4.01, composantes: [3.15, 0.86], fiab: 'bulletin', note: 'AGIRC-ARRCO 3,15 % + CEG 0,86 %, arrondies séparément' },
+            { id: 'csg_ded', libelle: 'CSG déductible de l\'impôt sur le revenu', assiette: 'csg', taux: 6.8, fiab: 'bulletin' },
+            { id: 'csg_nd', libelle: 'CSG/CRDS non déductible de l\'impôt sur le revenu', assiette: 'csg', taux: 2.9, fiab: 'bulletin' },
+            { id: 'csg_hs', libelle: 'CSG/CRDS sur heures supplémentaires (non déductible)', assiette: 'csgHS', taux: 9.7, fiab: 'bulletin' },
+            { id: 'exo_hs', libelle: 'Exonération URSSAF des heures supplémentaires', assiette: 'hs', taux: 11.31, reduction: true, fiab: 'bulletin' },
+        ],
+    }],
+    // Adecco, Manpower, autres : AUCUN bulletin disponible. Seuls les taux légaux nationaux visibles sur le bulletin 2026
+    // sont repris ; la prévoyance et la complémentaire santé propres à l'agence sont inconnues et NE SONT PAS comptées.
+    commun: [{
+        id: 'commun-2026', du: '2025-01-01', au: '2027-12-31', niveau: 'initiale',
+        nom: 'Modèle commun provisoire (aucun bulletin de cette agence)',
+        sources: ['taux légaux lus sur un bulletin 2026 (retraite, CSG/CRDS, exonération des heures sup)'],
+        hs: { categories: ['overtime'], tauxArrondi: false },
+        prevoyancePatronalePct: 0,
+        lignes: [
+            { id: 'vieillesse_plaf', libelle: 'Retraite : sécurité sociale plafonnée', assiette: 'plafonnee', taux: 6.9, fiab: 'legal' },
+            { id: 'vieillesse_deplaf', libelle: 'Retraite : sécurité sociale déplafonnée', assiette: 'brut', taux: 0.4, fiab: 'legal' },
+            { id: 'compl_t1', libelle: 'Retraite complémentaire tranche 1', assiette: 'plafonnee', taux: 4.01, composantes: [3.15, 0.86], fiab: 'legal' },
+            { id: 'csg_ded', libelle: 'CSG déductible de l\'impôt sur le revenu', assiette: 'csg', taux: 6.8, fiab: 'legal' },
+            { id: 'csg_nd', libelle: 'CSG/CRDS non déductible de l\'impôt sur le revenu', assiette: 'csg', taux: 2.9, fiab: 'legal' },
+            { id: 'csg_hs', libelle: 'CSG/CRDS sur heures supplémentaires (non déductible)', assiette: 'csgHS', taux: 9.7, fiab: 'legal' },
+            { id: 'exo_hs', libelle: 'Exonération URSSAF des heures supplémentaires', assiette: 'hs', taux: 11.31, reduction: true, fiab: 'legal' },
+        ],
+        manque: 'Prévoyance et complémentaire santé de l\'agence inconnues, non comptées (chez Accesud : environ 1 % du brut). Le net peut être un peu surestimé.',
+    }],
+};
+function pickBareme(agency, dateStr) {
+    const list = BAREMES[agency] || BAREMES.commun;
+    return list.find((b) => dateStr >= b.du && dateStr <= b.au) || null;
+}
+const NIVEAUX = { initiale: 'Estimation initiale', calibree: 'Estimation calibrée', verifiee: 'Estimation vérifiée' };
+
+function applyDetailedPayroll(pay, days, totals, p, ctx) {
+    const last = `${ctx.year}-${pad(ctx.month)}-${pad(daysInMonth(ctx.year, ctx.month))}`;
+    const b = pickBareme(p.agency, last);
+    if (!b) return { ...pay, detail: { indisponible: 'Aucun barème détaillé pour cette période : calcul au taux global.' } };
+    const incertitudes = [];
+    const rate = p.hourlyRateCents;
+    const satH = (totals.saturdayMin || 0) / 60;
+    const satPct = p.premiums.saturdayPct ?? 100;
+    let lines = pay.lines.map((l) => ({ ...l }));
+    let gross = pay.grossCents;
+    // 1. Taux majoré arrondi au centime, comme sur le bulletin (18,47 € au lieu de 18,465 €).
+    if (b.hs.tauxArrondi && satH > 0 && satPct > 100) {
+        const majore = r((rate * satPct) / 100);
+        const sat = r(satH * (majore - rate));
+        const li = lines.find((l) => l.code === 'MAJ_SAM');
+        if (li) { gross += sat - li.amountCents; li.amountCents = sat; li.base = `${li.base} · taux ${euros(majore)} / h`; }
+    }
+    // 2. Heures supplémentaires au sens du bulletin (montant brut total de ces heures).
+    let hsCents = 0, hsMin = 0;
+    if (b.hs.categories.includes('saturday') && satPct > 100) { hsCents += r(satH * r((rate * satPct) / 100)); hsMin += totals.saturdayMin || 0; }
+    if (b.hs.categories.includes('overtime') && totals.overtimeMin) { hsCents += r((totals.overtimeMin / 60) * rate) + pay.overtimeCents; hsMin += totals.overtimeMin; }
+    hsCents = Math.min(hsCents, gross);
+    // 3. Plafond de la sécurité sociale, au prorata des jours calendaires depuis le premier jour travaillé du mois.
+    const pmss = pmssCents(last); const dim = daysInMonth(ctx.year, ctx.month);
+    const startDay = ctx.firstWorked ? Number(ctx.firstWorked.slice(8, 10)) : 1;
+    const plafond = r((pmss * (dim - startDay + 1)) / dim);
+    if (gross > plafond) incertitudes.push('Brut au-dessus du plafond de la sécurité sociale : cotisations de tranche 2 non estimées (aucun bulletin disponible dans ce cas).');
+    if (startDay > 1) incertitudes.push(`Plafond calculé au prorata à partir du ${startDay} (premier jour travaillé du mois) : l'agence le calcule à partir du début du contrat.`);
+    if (ctx.year !== 2026) incertitudes.push(`Taux lus sur un bulletin 2026 appliqués en ${ctx.year} : non vérifiés sur un bulletin détaillé de ${ctx.year}.`);
+    // 4. Lignes de cotisations.
+    const heuresHorsHS = Math.max(0, (totals.paidMin - hsMin) / 60);
+    const out = []; let santeCents = 0;
+    const amt = (base, taux) => r((base * taux) / 100);
+    for (const ln of b.lignes.filter((x) => x.assiette !== 'csg' && x.assiette !== 'csgHS' && x.assiette !== 'hs')) {
+        let base, montant;
+        if (ln.assiette === 'brut') { base = gross; montant = amt(base, ln.taux); }
+        else if (ln.assiette === 'plafonnee') { base = Math.min(gross, plafond); montant = ln.composantes ? ln.composantes.reduce((a, t) => a + amt(base, t), 0) : amt(base, ln.taux); }
+        else if (ln.assiette === 'heuresHorsHS') { base = heuresHorsHS; montant = r(heuresHorsHS * ln.centsParHeure); santeCents = montant; }
+        out.push({ id: ln.id, libelle: ln.libelle, base, unite: ln.assiette === 'heuresHorsHS' ? 'h' : '€', taux: ln.taux ?? ln.centsParHeure / 100, montantCents: -montant, fiab: ln.fiab, note: ln.note });
+    }
+    const csgBase = r(0.9825 * (gross - hsCents)) + r((gross * b.prevoyancePatronalePct) / 100) + santeCents;
+    const csgHSBase = 0.9825 * hsCents; // garde les millièmes, comme le bulletin (489,963)
+    for (const ln of b.lignes.filter((x) => ['csg', 'csgHS', 'hs'].includes(x.assiette))) {
+        const base = ln.assiette === 'csg' ? csgBase : ln.assiette === 'csgHS' ? csgHSBase : hsCents;
+        if (!base) continue;
+        const m = amt(base, ln.taux);
+        out.push({ id: ln.id, libelle: ln.libelle, base, unite: '€', taux: ln.taux, montantCents: ln.reduction ? m : -m, fiab: ln.fiab });
+    }
+    const contributionsCents = -out.reduce((a, l) => a + l.montantCents, 0);
+    const exonerationCents = out.filter((l) => l.id === 'exo_hs').reduce((a, l) => a + l.montantCents, 0);
+    const netBeforeTaxCents = gross - contributionsCents + pay.indemnitiesNotSubjectCents;
+    const withholdingCents = r(((gross - contributionsCents) * p.net.withholdingTaxPct) / 100);
+    const netAfterTaxCents = netBeforeTaxCents - withholdingCents;
+    const acompteCents = Math.max(0, ctx.adjust?.acompteCents || 0), retenuesCents = Math.max(0, ctx.adjust?.retenuesCents || 0);
+    const netAPayerCents = netAfterTaxCents - acompteCents - retenuesCents;
+    if (b.manque) incertitudes.push(b.manque);
+    const assumptions = pay.assumptions.filter((a) => !/^Cotisations salariales estimées/.test(a)).concat(
+        `Cotisations calculées ligne par ligne (${b.nom}). ${NIVEAUX[b.niveau]}. Le net reste une ESTIMATION, pas un montant garanti.`);
+    return {
+        ...pay, lines, grossCents: gross, contributionsCents, netBeforeTaxCents, withholdingCents, netAfterTaxCents, assumptions,
+        detail: { bareme: b.id, nom: b.nom, niveau: b.niveau, niveauLibelle: NIVEAUX[b.niveau], sources: b.sources, plafondCents: plafond, hsCents,
+            heuresHorsHS, lignes: out, exonerationCents, acompteCents, retenuesCents, netAPayerCents, incertitudes },
+    };
 }
 /** Taux de cotisations déduit d'un bulletin réel (brut et net avant impôt). */
 function calibrateContributionsPct(grossCents, netBeforeTaxCents, notSubjectCents = 0) {
@@ -1411,7 +1541,7 @@ tr.month td { background: #0b1f33; color: #fff; font-weight: 700; }
 </tbody></table></div><div>
 <table class="pay"><thead><tr><th>Rémunération estimée</th><th>Base</th><th>Montant</th></tr></thead><tbody>${payRows}
 <tr class="tot"><td>Total brut estimé</td><td></td><td class="num">${euros(p.grossCents)}</td></tr>
-<tr><td>Cotisations estimées (${m.paramsUsed.net.contributionsPct} %)</td><td></td><td class="num">−${euros(p.contributionsCents)}</td></tr>
+${p.detail?.lignes ? p.detail.lignes.map((l) => `<tr><td style="text-align:left">${l.libelle}</td><td>${l.unite === 'h' ? `${Math.round(l.base * 100) / 100} h × ${l.taux} €` : `${euros(Math.round(l.base))} × ${l.taux} %`}</td><td class="num">${l.montantCents > 0 ? '+' : '−'}${euros(Math.abs(l.montantCents))}</td></tr>`).join('') + `<tr><td>Total des cotisations (${p.detail.niveauLibelle.toLowerCase()})</td><td></td><td class="num">−${euros(p.contributionsCents)}</td></tr>` : `<tr><td>Cotisations estimées (${m.paramsUsed.net.contributionsPct} %)</td><td></td><td class="num">−${euros(p.contributionsCents)}</td></tr>`}
 ${p.indemnitiesNotSubjectCents ? `<tr><td>Indemnités non soumises</td><td></td><td class="num">${euros(p.indemnitiesNotSubjectCents)}</td></tr>` : ''}
 <tr class="tot"><td>Net estimé avant impôt</td><td></td><td class="num">${euros(p.netBeforeTaxCents)}</td></tr>
 ${p.withholdingCents ? `<tr><td>Prélèvement à la source estimé</td><td></td><td class="num">−${euros(p.withholdingCents)}</td></tr><tr class="tot"><td>Net estimé après impôt</td><td></td><td class="num">${euros(p.netAfterTaxCents)}</td></tr>` : ''}
@@ -1435,8 +1565,18 @@ function buildReleveSheet(m, employeeName, notes = {}) {
     for (const l of m.pay.lines)
         aoa.push([l.label, l.base ?? '', '', '', '', '', '', l.amountCents / 100]);
     aoa.push(['Total brut estimé', '', '', '', '', '', '', m.pay.grossCents / 100]);
-    aoa.push(['Cotisations estimées', `${String(m.paramsUsed.net.contributionsPct).replace('.', ',')} % du brut`, '', '', '', '', '', -m.pay.contributionsCents / 100]);
+    if (m.pay.detail?.lignes) {
+        for (const l of m.pay.detail.lignes)
+            aoa.push([l.libelle, l.unite === 'h' ? `${String(Math.round(l.base * 100) / 100).replace('.', ',')} h × ${String(l.taux).replace('.', ',')} €` : `${String((Math.round(l.base) / 100).toFixed(2)).replace('.', ',')} € × ${String(l.taux).replace('.', ',')} %`, '', '', '', '', '', l.montantCents / 100]);
+        aoa.push([`Total des cotisations (${m.pay.detail.niveauLibelle.toLowerCase()})`, '', '', '', '', '', '', -m.pay.contributionsCents / 100]);
+    }
+    else
+        aoa.push(['Cotisations estimées', `${String(m.paramsUsed.net.contributionsPct).replace('.', ',')} % du brut`, '', '', '', '', '', -m.pay.contributionsCents / 100]);
     aoa.push(['Net estimé avant impôt', '', '', '', '', '', '', m.pay.netBeforeTaxCents / 100]);
+    if (m.pay.detail?.lignes && (m.pay.detail.acompteCents || m.pay.detail.retenuesCents)) {
+        aoa.push(['Acompte et autres retenues', '', '', '', '', '', '', -(m.pay.detail.acompteCents + m.pay.detail.retenuesCents) / 100]);
+        aoa.push(['Net à payer estimé', '', '', '', '', '', '', m.pay.detail.netAPayerCents / 100]);
+    }
     aoa.push([]);
     aoa.push(['Estimation non contractuelle — seul le bulletin de paie fait foi.']);
     return aoa;
@@ -1454,7 +1594,13 @@ function exportFileName(m, employeeName, ext) {
 const SB_URL = 'https://mrkplkaornwpowbfyhhy.supabase.co';
 const SB_KEY = 'sb_publishable_puRUUzZDzQfINhntLzO5yg_eDUlKa5P';
 const LS = 'mes-heures:v2';
+// Adresse d'arrivée lue AVANT que supabase-js n'efface le jeton du lien (lien de récupération ou lien expiré).
+const BOOT_HASH = location.hash, BOOT_SEARCH = location.search;
 const sb = window.supabase?.createClient ? window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
+// Abonnement immédiat : l'événement PASSWORD_RECOVERY peut arriver avant la fin du démarrage de l'application.
+if (sb) sb.auth.onAuthStateChange((event, session) => {
+  if (event === 'PASSWORD_RECOVERY') { S.recovery = true; store.user = session?.user || store.user; if (S.started) { S.view = 'newpass'; render(); checkNpMfa(); } }
+});
 const store = {
   data: null, user: null, timer: null, pushing: false, again: false, status: 'ok',
   readLocal() { try { const r = localStorage.getItem(LS); return r ? JSON.parse(r) : null; } catch (e) { return null; } },
@@ -1596,7 +1742,7 @@ const authError = (e) => {
 
 /* ====================== Outils ====================== */
 const APP_URL = 'https://willnvest.github.io/Mes-Heures/';
-const APP_VERSION = '2026.12.15-v24';
+const APP_VERSION = '2026.12.15-v25';
 
 /* ====================== Contrôle à distance (centre d'administration) ======================
    La configuration (arrêt général, message, interrupteurs) est lue dans Supabase au démarrage, toutes les minutes
@@ -1826,7 +1972,10 @@ S.hide = startHidden();
 const D = () => store.data;
 const versions = () => D().params;
 const current = () => resolveParams(versions(), today());
-function month() { return computeMonth(D().shifts, versions(), S.ym.y, S.ym.m); }
+/** Moteur de paie détaillé : interrupteur du centre d'administration (éteint par défaut, activable et réversible). */
+const detailOn = () => CFG.data?.flags?.moteur_detaille === true;
+const adjKey = () => `${S.ym.y}-${S.ym.m}`;
+function month() { return computeMonth(D().shifts, versions(), S.ym.y, S.ym.m, { detail: detailOn(), adjust: (D().adjust || {})[adjKey()] || null }); }
 function save() { store.save(); }
 const clone = (o) => JSON.parse(JSON.stringify(o));
 /** Garde une copie des réglages avant chaque changement, pour « Annuler ma dernière modification ». */
@@ -2092,7 +2241,7 @@ V.compte = () => {
     <label>E-mail<input name="email" type="email" autocomplete="email" required value="${esc(S.authEmail || '')}"></label>
     <label>Mot de passe${signup ? '<span class="hint">8 caractères minimum. Notez-le : il servira à retrouver vos données.</span>' : ''}<input name="pw" type="password" minlength="8" autocomplete="${signup ? 'new-password' : 'current-password'}" required></label>
     <button class="btn big" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Patientez…' : signup ? 'Créer mon compte' : 'Me connecter'}</button>
-    ${!signup ? '<button type="button" class="btn line" data-a="forgot">Mot de passe oublié</button>' : ''}
+    ${!signup ? '<button type="button" class="btn line" data-a="forgot">Mot de passe oublié ?</button>' : ''}
     <p class="small">Vos heures et vos montants ne sont visibles que par vous.${signup ? ' Nom, prénom, téléphone, n° d\'intérimaire et agence sont obligatoires : ils identifient votre compte auprès du responsable de l\'application (registre des comptes) et figurent sur vos relevés. Ils ne servent à aucune prospection commerciale.' : ''} <a href="#" data-go="confidentialite">Confidentialité</a></p>
   </form>`;
 };
@@ -2126,11 +2275,35 @@ V.completer = () => {
     <p class="small">Pourquoi ces informations ? Elles identifient votre compte auprès du responsable de l'application et figurent sur vos relevés. Seul l'administrateur y a accès, jamais les autres utilisateurs. <a href="#" data-go="confidentialite">Confidentialité</a></p>
     <button type="button" class="btn line" data-a="logout">Me déconnecter</button></form>`;
 };
-V.newpass = () => `<form class="card" id="f-newpass" style="margin-top:24px"><h3>Nouveau mot de passe</h3>
-  <p class="small">Lien de confirmation reçu par e-mail : choisissez votre nouveau mot de passe (8 caractères minimum).</p>
-  <label>Nouveau mot de passe<input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
-  <label>Nouveau mot de passe, encore une fois<input name="pw2" type="password" minlength="8" autocomplete="new-password" required></label>
-  <button class="btn big">Enregistrer</button></form>`;
+/* ---------- Mot de passe oublié (Supabase Auth : lien personnel, à usage unique, limité dans le temps) ---------- */
+const PW_MIN = 8;
+function pwProblem(pw, pw2) {
+  if (pw.length < PW_MIN) return `Mot de passe trop court : ${PW_MIN} caractères minimum.`;
+  if (/^(.)\1+$/.test(pw)) return 'Mot de passe trop simple : n\'utilisez pas un seul caractère répété.';
+  if (pw2 != null && pw !== pw2) return 'Les deux mots de passe ne sont pas identiques.';
+  return '';
+}
+V.oubli = () => `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1></div>
+  <form class="card" id="f-oubli"><h3>Mot de passe oublié</h3>
+  ${S.oubliSent ? `<p>Si un compte Mes heures existe pour cette adresse, un e-mail vient de lui être envoyé. Il contient un lien personnel, valable une seule fois et pour une durée limitée.</p>
+    <p class="small">Ouvrez ce lien <b>sur ce téléphone</b> : l'application vous demandera votre nouveau mot de passe. Pensez à regarder dans les courriers indésirables. Votre ancien mot de passe n'est pas nécessaire.</p>` : `<p class="small">Indiquez l'adresse e-mail de votre compte. Vous recevrez un lien pour choisir un nouveau mot de passe, sans avoir besoin de l'ancien.</p>`}
+  <label>E-mail<input name="email" type="email" autocomplete="email" required value="${esc(S.authEmail || '')}"></label>
+  <button class="btn big" ${S.busy || S.oubliWait > Date.now() ? 'disabled' : ''}>${S.oubliSent ? 'Renvoyer le lien' : 'Recevoir le lien'}</button>
+  ${S.oubliWait > Date.now() ? '<p class="small">Nouvel envoi possible dans une minute.</p>' : ''}
+  <button type="button" class="btn line" data-a="authback">Retour à la connexion</button></form>`;
+V.lienko = () => `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1></div>
+  <section class="card attn"><h3>Ce lien ne fonctionne plus</h3><p>Il a expiré, il a déjà servi, ou il est incomplet. Pour votre sécurité, un lien de changement de mot de passe ne sert qu'une fois et pour une durée limitée.</p>
+  <button class="btn big" data-a="forgot">Demander un nouveau lien</button><button class="btn line" data-a="authback">Retour à la connexion</button></section>`;
+V.newpass = () => !store.user ? V.lienko() : `<form class="card" id="f-newpass" style="margin-top:24px"><h3>Nouveau mot de passe</h3>
+  <p class="small">Choisissez votre nouveau mot de passe (${PW_MIN} caractères minimum). Il remplacera l'ancien, qui ne fonctionnera plus.</p>
+  <label>Nouveau mot de passe<input name="pw" type="password" minlength="${PW_MIN}" autocomplete="new-password" required></label>
+  <label>Nouveau mot de passe, encore une fois<input name="pw2" type="password" minlength="${PW_MIN}" autocomplete="new-password" required></label>
+  <button type="button" class="btn soft" data-a="pwshow" aria-pressed="false">Afficher les mots de passe</button>
+  ${S.npMfa ? '<label>Code de double authentification<span class="hint">Votre compte est protégé par une application d\'authentification : saisissez le code à 6 chiffres qu\'elle affiche.</span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>' : ''}
+  <button class="btn big" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Patientez…' : 'Enregistrer'}</button></form>`;
+async function checkNpMfa() { // compte protégé par la double authentification : le code reste exigé pour changer le mot de passe
+  try { const { data } = await sb.auth.mfa.getAuthenticatorAssuranceLevel(); const need = data?.nextLevel === 'aal2' && data?.currentLevel !== 'aal2'; if (need !== !!S.npMfa) { S.npMfa = need; if (S.view === 'newpass') render(); } } catch (e) {}
+}
 V.accueil = () => {
   const p = defaultPayParams();
   return `<div class="welcome">
@@ -2222,7 +2395,8 @@ V.salaire = () => {
     ICCP: 'Indemnité de congés payés, calculée sur tout ce qui précède.',
   };
   const slip = D().slips[`${S.ym.y}-${S.ym.m}`];
-  const ecart = slip != null ? slip - p.netAfterTaxCents : null;
+  const cible = p.detail?.lignes ? p.detail.netAPayerCents : p.netAfterTaxCents;
+  const ecart = slip != null ? slip - cible : null;
   const rel = reliabilityOf(prm);
   const notSubject = new Set((prm.indemnities || []).filter((i) => !i.subjectToContributions).map((i) => `IND_${i.id}`));
   const lineHtml = (l) => `<div class="ln"><div><b>${esc(l.label.replace(/^IFM.*/, 'Prime de fin de mission (IFM)').replace(/^ICCP.*/, 'Congés payés (ICCP)'))}</b><small>${esc(explain[l.code] || (l.code.startsWith('IND_') ? 'Prime ou indemnité de votre contrat.' : ''))}${l.base ? ` · ${esc(maskText(l.base))}` : ''}</small></div><b>${M(l.amountCents)}</b></div>`;
@@ -2241,16 +2415,22 @@ V.salaire = () => {
   <section class="card"><h3>D'où vient ce montant</h3>
     ${p.lines.filter((l) => !notSubject.has(l.code)).map(lineHtml).join('') || '<p class="small">Aucune heure ce mois-ci.</p>'}
     <div class="ln sum"><b>Total brut</b><b>${M(p.grossCents)}</b></div>
-    <div class="ln"><div><b>Cotisations sociales</b><small>Retenues sur le brut, estimées à ${fr(prm.net.contributionsPct)}&nbsp;%.</small></div><b>− ${M(p.contributionsCents)}</b></div>
+    ${p.detail?.lignes ? detailCotisHtml(p) : `<div class="ln"><div><b>Cotisations sociales</b><small>Retenues sur le brut, estimées à ${fr(prm.net.contributionsPct)}&nbsp;%.</small></div><b>− ${M(p.contributionsCents)}</b></div>`}
     ${p.lines.filter((l) => notSubject.has(l.code)).map(lineHtml).join('')}
     <div class="ln sum"><b>Net estimé</b><b class="green">${M(p.netBeforeTaxCents)}</b></div>
     ${p.withholdingCents ? `<div class="ln"><div><b>Impôt à la source</b><small>${fr(prm.net.withholdingTaxPct)}&nbsp;%</small></div><b>− ${M(p.withholdingCents)}</b></div><div class="ln sum"><b>Net après impôt</b><b>${M(p.netAfterTaxCents)}</b></div>` : ''}
+    ${p.detail?.lignes && (p.detail.acompteCents || p.detail.retenuesCents) ? `${p.detail.acompteCents ? `<div class="ln"><div><b>Acompte déjà reçu</b><small>Avance sur salaire : ce n'est pas une cotisation.</small></div><b>− ${M(p.detail.acompteCents)}</b></div>` : ''}${p.detail.retenuesCents ? `<div class="ln"><div><b>Autres retenues</b><small>Saisie, remboursement… : ce n'est pas une cotisation.</small></div><b>− ${M(p.detail.retenuesCents)}</b></div>` : ''}<div class="ln sum"><b>Net à payer estimé</b><b class="green">${M(p.detail.netAPayerCents)}</b></div>` : ''}
   </section>
+  ${p.detail?.lignes ? fiabiliteHtml(p) : p.detail?.indisponible ? `<p class="small center">${esc(p.detail.indisponible)}</p>` : ''}
+  ${p.detail?.lignes && !S.hide ? `<form class="card" id="f-adj"><h3>Acompte et retenues du mois</h3><p class="small">Facultatif. Pour estimer le net à payer : indiquez l'acompte déjà reçu et les autres retenues de votre bulletin (jamais confondus avec les cotisations).</p>
+    <label>Acompte reçu<div class="unit"><input name="acompte" inputmode="decimal" placeholder="0" value="${p.detail.acompteCents ? fr((p.detail.acompteCents / 100).toFixed(2)) : ''}"><span>€</span></div></label>
+    <label>Autres retenues<div class="unit"><input name="retenues" inputmode="decimal" placeholder="0" value="${p.detail.retenuesCents ? fr((p.detail.retenuesCents / 100).toFixed(2)) : ''}"><span>€</span></div></label>
+    <button class="btn soft">Enregistrer</button></form>` : ''}
   ${S.hide ? '<section class="card"><h3>Comparer avec ce que j\'ai reçu</h3><p class="small">Montants masqués : touchez l\'œil pour comparer avec votre paie.</p></section>' : `<form class="card" id="f-slip"><h3>Comparer avec ce que j'ai reçu</h3>
     <p class="small">Quand vous recevez votre paie, entrez le montant versé : vous verrez tout de suite s'il y a un écart.</p>
     <div class="unit"><input name="paid" inputmode="decimal" placeholder="Montant reçu" value="${slip != null ? fr((slip / 100).toFixed(2)) : ''}"><span>€</span></div>
     <button class="btn soft">Comparer</button>
-    ${ecart != null ? `<p class="${Math.abs(ecart) <= Math.max(100, p.netAfterTaxCents * 0.01) ? 'ok' : 'warn'}">${Math.abs(ecart) <= Math.max(100, p.netAfterTaxCents * 0.01) ? '✓ Pas d\'écart notable avec l\'estimation.' : `Écart de ${M(ecart)} avec l'estimation. Vérifiez vos heures et votre bulletin.`}</p>` : ''}
+    ${ecart != null ? `<p class="${Math.abs(ecart) <= Math.max(100, cible * 0.01) ? 'ok' : 'warn'}">${Math.abs(ecart) <= Math.max(100, cible * 0.01) ? `✓ Pas d'écart notable avec l'estimation${p.detail?.lignes ? ' : <b>estimation vérifiée</b> par votre paie de ce mois' : ''}.` : `Écart de ${M(ecart)} avec l'estimation. Vérifiez vos heures et votre bulletin.`}</p>` : ''}
   </form>`}
   <section class="card"><h3>Garder une trace</h3><p class="small">Le relevé reprend chaque journée, les totaux et le détail du salaire, pour comparer avec le relevé de l'agence.</p>
     <div class="two"><button class="btn soft" data-a="pdf">Relevé PDF</button><button class="btn soft" data-a="xlsx">Tableau Excel</button></div></section>`;
@@ -2606,12 +2786,29 @@ document.addEventListener('contextmenu', (e) => {
 // Le relâchement du doigt après l'appui long ne doit pas « cliquer » sous le menu.
 document.addEventListener('click', (e) => { if (LP?.fired && LP.suppress) { e.stopPropagation(); e.preventDefault(); LP = null; } }, true);
 
+/* ---------- Moteur détaillé : affichage des cotisations ligne par ligne ---------- */
+const FIAB = { bulletin: 'lu sur votre bulletin', legal: 'taux légal' };
+function detailCotisHtml(p) {
+  const d = p.detail; const nb = d.lignes.length;
+  const ln = (l) => { const base = l.unite === 'h' ? `${fr(Math.round(l.base * 100) / 100)} h × ${fr(l.taux)} €` : `${maskText(euros(Math.round(l.base)))} × ${fr(l.taux)} %`;
+    return `<div class="ln"><div><b>${esc(l.libelle)}</b><small>${esc(base)} · ${esc(FIAB[l.fiab] || '')}${l.note ? ' · ' + esc(l.note) : ''}</small></div><b>${l.montantCents > 0 ? '+ ' : '− '}${M(Math.abs(l.montantCents))}</b></div>`; };
+  return `<div class="ln"><div><b>Cotisations sociales</b><small>Calculées ligne par ligne (${esc(d.niveauLibelle.toLowerCase())}), dont exonération des heures sup ${M(d.exonerationCents)}.</small></div><b>− ${M(p.contributionsCents)}</b></div>
+    <details class="detail-cotis"><summary class="small">Voir le détail des ${nb} lignes de cotisations</summary>${d.lignes.map(ln).join('')}</details>`;
+}
+function fiabiliteHtml(p) {
+  const d = p.detail;
+  return `<section class="card"><h3>Fiabilité de l'estimation</h3><p><span class="badge ${d.niveau === 'calibree' ? 'ok' : 'warn'}">${esc(d.niveauLibelle)}</span></p>
+    <p class="small">${d.niveau === 'calibree' ? 'Barème reconstitué à partir de vos bulletins de paie :' : 'Aucun bulletin de cette agence : seuls les taux légaux sont appliqués. Basé sur :'} ${esc(d.sources.join(' ; '))}.</p>
+    ${d.incertitudes.length ? `<p class="small"><b>Points non vérifiés :</b></p><ul class="small">${d.incertitudes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    <p class="small">Pour passer en « estimation vérifiée », comparez avec le montant reçu (ci-dessous).</p></section>`;
+}
+
 /* ====================== Affichage ====================== */
 const TABS = [['mois', 'Mes heures', '<path d="M4 6h16M4 12h16M4 18h10"/>'], ['salaire', 'Mon salaire', '<path d="M12 3v18M16.5 7.5c-1-1.3-2.6-2-4.5-2-2.5 0-4.5 1.3-4.5 3.2 0 4.3 9 2.3 9 6.6 0 1.9-2 3.2-4.5 3.2-2 0-3.6-.8-4.5-2.1"/>'], ['profil', 'Profil', '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.4-4 4.4-6 8-6s6.6 2 8 6"/>'], ['reglages', 'Réglages', '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>']];
 const TITLES = { coller: 'Coller mon planning', jour: 'Mes heures du jour', releve: 'Télécharger mon relevé', confidentialite: 'Confidentialité' };
 function render() {
-  if (sb && !store.user && S.view !== 'newpass') S.view = 'compte';
-  else if (S.view === 'compte' || (!D() && S.view !== 'newpass')) S.view = D() ? 'mois' : 'accueil';
+  if (sb && !store.user && !['newpass', 'oubli', 'lienko'].includes(S.view)) S.view = 'compte';
+  else if (store.user && (S.view === 'compte' || S.view === 'oubli' || S.view === 'lienko' || (!D() && S.view !== 'newpass'))) S.view = D() ? 'mois' : 'accueil';
   if (NOHIST.has(S.view)) { NAV.stack = []; S.sel = null; NAV.guards = NAV.guards.filter((g) => g === 'modal'); unwindTo(NAV.guards.length); } // écran de connexion : plus d'écran précédent
   const lock = inMaintenance() ? 'maintenance' : store.user && S.reg?.status === 'suspendu' ? 'suspendu' : store.user && !D() && !on('synchronisation') ? 'attente' : null;
   if (lock) {
@@ -2624,7 +2821,11 @@ function render() {
     saveIdentity().then((r) => { S.busy = false; if (r.ok) go('mois'); else if (r.missing) { S.idServerMissing = true; D().identitePending = true; save(); go('mois'); } else { S.idMsg = r.msg; render(); } });
   }
   const fk = viewFeature(S.view);
+  const keep = {}; // saisie en cours conservée si l'écran se redessine (mot de passe oublié / nouveau mot de passe)
+  for (const id of ['f-newpass', 'f-oubli']) { const f = document.getElementById(id); if (f) for (const i of f.querySelectorAll('input[name]')) keep[id + '/' + i.name] = [i.value, i.type]; }
   $('#main').innerHTML = fk && !on(fk) ? offCard(fk) + (S.view !== 'mois' ? '<button class="btn line" data-a="back">Retour</button>' : '') : V[S.view]();
+  for (const k in keep) { const [id, n] = k.split('/'); const i = document.querySelector(`#${id} input[name="${n}"]`); if (i && !i.value) { i.value = keep[k][0]; if (id === 'f-newpass' && n !== 'code') i.type = keep[k][1]; } }
+  if (Object.keys(keep).some((k) => k.startsWith('f-newpass')) && $('#f-newpass [name=pw]')?.type === 'text') { const b = $('[data-a=pwshow]'); if (b) { b.setAttribute('aria-pressed', 'true'); b.textContent = 'Masquer les mots de passe'; } }
   const inTab = TABS.some(([k]) => k === S.view);
   $('#tabs').innerHTML = D() && inTab ? TABS.filter(([k]) => k === 'mois' || on(VIEW_FEATURE[k])).map(([k, l, ic]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${l}</button>`).join('') : '';
   $('#top').innerHTML = TITLES[S.view] ? `<button class="back" data-a="back" aria-label="Retour">‹</button>${TITLES[S.view]}` : '';
@@ -2638,7 +2839,7 @@ function render() {
 /* Navigation : chaque écran ouvert ajoute une entrée à l'historique du téléphone, pour que la touche ou le geste
    Retour (Android) et le balayage arrière (iPhone, dans Safari) reviennent à l'écran précédent. */
 const NAV = { stack: [], ready: false, busy: false, idx: 0, guards: [], unwind: 0, queue: [] };
-const NOHIST = new Set(['compte', 'accueil', 'newpass', 'completer', 'verrou']);
+const NOHIST = new Set(['compte', 'accueil', 'newpass', 'completer', 'verrou', 'oubli', 'lienko']);
 /* L'écran principal (calendrier) est la première entrée de l'historique : depuis lui, Retour quitte l'application
    en un seul appui (comportement normal d'Android). Fenêtres et mode sélection ajoutent une entrée provisoire,
    retirée sans effet visible quand on les ferme par un bouton. */
@@ -2874,12 +3075,10 @@ document.addEventListener('click', (ev) => {
       try { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL }); if (error) throw error; toast('E-mail envoyé : ouvrez le lien pour choisir votre nouveau mot de passe (pensez aux courriers indésirables).'); }
       catch (e) { toast(authError(e), true); }
     },
-    forgot: async () => {
-      const email = $('#f-auth').email.value.trim();
-      if (!email) { toast('Indiquez d\'abord votre e-mail.', true); return; }
-      try { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL }); if (error) throw error; toast('E-mail envoyé : ouvrez le lien pour choisir un nouveau mot de passe.'); }
-      catch (e) { toast(authError(e), true); }
-    },
+    forgot: () => { const e = $('#f-auth')?.email?.value.trim(); if (e) S.authEmail = e; S.oubliSent = false; S.view = 'oubli'; render(); },
+    authback: () => { S.view = 'compte'; S.authMode = 'login'; render(); },
+    pwshow: () => { const show = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(show)); b.textContent = show ? 'Masquer les mots de passe' : 'Afficher les mots de passe';
+      document.querySelectorAll('#f-newpass input[name=pw], #f-newpass input[name=pw2]').forEach((i) => (i.type = show ? 'text' : 'password')); },
   };
   if (A[ds.a]) { ev.preventDefault(); A[ds.a](); }
 });
@@ -2887,7 +3086,7 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('submit', async (ev) => {
   ev.preventDefault(); const f = ev.target;
   if (inMaintenance()) { toast('Maintenance en cours : réessayez plus tard.', true); return; }
-  const FORM_FEATURE = { 'f-set': 'reglages', 'f-ind': 'reglages', 'f-profil': 'profil', 'f-rate': 'profil', 'f-email': 'profil', 'f-pw': 'profil', 'f-slip': 'salaire' };
+  const FORM_FEATURE = { 'f-set': 'reglages', 'f-ind': 'reglages', 'f-profil': 'profil', 'f-rate': 'profil', 'f-email': 'profil', 'f-pw': 'profil', 'f-slip': 'salaire', 'f-adj': 'salaire' };
   const need = f.id === 'f-auth' ? (S.authMode === 'signup' ? 'inscription' : 'connexion') : FORM_FEATURE[f.id];
   if (need && !on(need)) { toast(offMsg(need), true); return; }
   if (f.id === 'f-auth' && S.authMode !== 'signup' && !on('synchronisation')) { toast('Connexion impossible pendant la suspension de la synchronisation : réessayez plus tard.', true); return; }
@@ -2923,11 +3122,34 @@ document.addEventListener('submit', async (ev) => {
     } catch (e) { S.busy = false; render(); toast(authError(e), true); }
     return;
   }
+  if (f.id === 'f-oubli') {
+    const email = f.email.value.trim(); if (!email) return;
+    S.authEmail = email; S.busy = true; render();
+    try {
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL });
+      // Réponse identique que le compte existe ou non. Seules les erreurs techniques (réseau, trop de demandes) sont signalées.
+      if (error && !/user not found|not exist/i.test(error.message || '')) throw error;
+      S.oubliSent = true; S.oubliWait = Date.now() + 60000; setTimeout(() => { if (S.view === 'oubli') render(); }, 60500);
+    } catch (e) { toast(authError(e), true); }
+    S.busy = false; render(); return;
+  }
   if (f.id === 'f-newpass') {
-    if (f.pw.value.length < 8) { toast('Mot de passe : 8 caractères minimum.', true); return; }
-    if (f.pw.value !== f.pw2.value) { toast('Les deux mots de passe ne sont pas identiques.', true); return; }
-    try { const { error } = await sb.auth.updateUser({ password: f.pw.value }); if (error) throw error; toast('Mot de passe modifié.'); S.view = store.data ? 'mois' : 'accueil'; render(); }
-    catch (e) { toast(authError(e), true); }
+    const bad = pwProblem(f.pw.value, f.pw2.value); if (bad) { toast(bad, true); return; }
+    S.busy = true; render(); const pw = f.pw.value, code = f.code?.value.trim();
+    try {
+      await checkNpMfa();
+      if (S.npMfa) { // la récupération du mot de passe ne contourne jamais la double authentification
+        if (!/^\d{6}$/.test(code || '')) throw new Error('MFA_CODE');
+        const { data: fl } = await sb.auth.mfa.listFactors(); const fac = (fl?.totp || []).find((x) => x.status === 'verified');
+        if (!fac) throw new Error('MFA_CODE');
+        const { error: me } = await sb.auth.mfa.challengeAndVerify({ factorId: fac.id, code }); if (me) throw new Error('MFA_CODE');
+        S.npMfa = false;
+      }
+      const { error } = await sb.auth.updateUser({ password: pw }); if (error) throw error;
+      try { await sb.auth.signOut({ scope: 'others' }); } catch (e) {} // les autres appareils devront se reconnecter
+      S.busy = false; toast('Mot de passe modifié. Les autres appareils connectés à votre compte ont été déconnectés.');
+      S.view = store.data ? 'mois' : 'accueil'; render();
+    } catch (e) { S.busy = false; render(); toast(e.message === 'MFA_CODE' ? 'Code de double authentification incorrect ou expiré.' : authError(e), true); }
     return;
   }
   if (f.id === 'f-ident') {
@@ -2957,6 +3179,12 @@ document.addEventListener('submit', async (ev) => {
     S.busy = true; render(); const r = await saveIdentity(); S.busy = false; S.idMsg = r.ok || r.missing ? '' : r.msg; if (r.missing) { S.idServerMissing = true; D().identitePending = true; save(); }
     if (r.ok && !AGENCIES[f.agency.value].rules) toast('Règles de cette agence pas encore vérifiées : montants provisoires. Voir Réglages.', false);
     go('mois');
+  }
+  if (f.id === 'f-adj') {
+    const a = Math.round(num(f.acompte.value || '0') * 100), r = Math.round(num(f.retenues.value || '0') * 100);
+    if (!(a >= 0 && r >= 0 && a < 1e7 && r < 1e7)) { toast('Montants invalides.', true); return; }
+    D().adjust = D().adjust || {}; if (a || r) D().adjust[adjKey()] = { acompteCents: a, retenuesCents: r }; else delete D().adjust[adjKey()];
+    save(); render(); toast('Enregistré : le net à payer estimé tient compte de l\'acompte et des retenues.'); return;
   }
   if (f.id === 'f-slip') {
     const v = f.paid.value.trim(); const k = `${S.ym.y}-${S.ym.m}`;
@@ -3176,7 +3404,7 @@ async function exportPdf() {
     styles: { fontSize: 7.5, cellPadding: 1.2 }, headStyles: { fillColor: [20, 54, 92] }, columnStyles: { 8: { cellWidth: 80 } },
     didParseCell: (c) => { const r = rows[c.row.index]; if (c.section !== 'body' || !r) return; if (r.kind === 'week') { c.cell.styles.fillColor = [232, 238, 245]; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'month') { c.cell.styles.fillColor = [20, 54, 92]; c.cell.styles.textColor = 255; c.cell.styles.fontStyle = 'bold'; } if (r.kind === 'rest') c.cell.styles.textColor = 150; } });
   const p = m.pay; const eur = (c) => euros(c).replace(/ /g, ' ');
-  doc.autoTable({ head: [['Salaire estimé', 'Base', 'Montant']], body: [...p.lines.map((l) => [l.label, l.base || '', eur(l.amountCents)]), ['Total brut estimé', '', eur(p.grossCents)], ['Cotisations estimées', String(m.paramsUsed.net.contributionsPct).replace('.', ',') + ' % du brut', '- ' + eur(p.contributionsCents)], ['Net estimé avant impôt', '', eur(p.netBeforeTaxCents)]], styles: { fontSize: 8 }, headStyles: { fillColor: [20, 54, 92] }, tableWidth: 150 });
+  doc.autoTable({ head: [['Salaire estimé', 'Base', 'Montant']], body: [...p.lines.map((l) => [l.label, l.base || '', eur(l.amountCents)]), ['Total brut estimé', '', eur(p.grossCents)], ...(p.detail?.lignes ? p.detail.lignes.map((l) => [l.libelle, l.unite === 'h' ? `${String(Math.round(l.base * 100) / 100).replace('.', ',')} h × ${String(l.taux).replace('.', ',')} €` : `${eur(Math.round(l.base))} × ${String(l.taux).replace('.', ',')} %`, (l.montantCents > 0 ? '+ ' : '- ') + eur(Math.abs(l.montantCents))]).concat([['Total des cotisations (' + p.detail.niveauLibelle.toLowerCase() + ')', '', '- ' + eur(p.contributionsCents)]]) : [['Cotisations estimées', String(m.paramsUsed.net.contributionsPct).replace('.', ',') + ' % du brut', '- ' + eur(p.contributionsCents)]]), ['Net estimé avant impôt', '', eur(p.netBeforeTaxCents)], ...(p.detail?.lignes && (p.detail.acompteCents || p.detail.retenuesCents) ? [['Acompte et autres retenues', '', '- ' + eur(p.detail.acompteCents + p.detail.retenuesCents)], ['Net à payer estimé', '', eur(p.detail.netAPayerCents)]] : [])], styles: { fontSize: 8 }, headStyles: { fillColor: [20, 54, 92] }, tableWidth: 150 });
   doc.setFontSize(7); doc.text((reliabilityOf(m.paramsUsed).provisional ? 'ESTIMATION PROVISOIRE : règles de paie de l\'agence non vérifiées. ' : '') + 'Estimation indicative sans valeur contractuelle : ce n\'est pas une promesse de salaire, un écart avec la paie réelle est possible. Seuls le bulletin de paie et le contrat de mission font foi.', 12, doc.lastAutoTable.finalY + 6);
   await download(exportFileName(m, name, 'pdf'), doc.output('blob'));
 }
@@ -3225,19 +3453,20 @@ function migrate() {
   if (changed) store.save();
 }
 (async () => { try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch (e) {}
-  if (sb) sb.auth.onAuthStateChange((event, session) => {
-    if (event === 'PASSWORD_RECOVERY') { store.user = session?.user || store.user; S.view = 'newpass'; render(); }
-  });
-  const recovering = /type=recovery/.test(location.hash);
+  const recovering = /type=recovery/.test(BOOT_HASH) && /access_token=/.test(BOOT_HASH);
+  const lienKo = /(^#|&)error(_code)?=/.test(BOOT_HASH) || /[?&]error(_code)?=/.test(BOOT_SEARCH); // ex. otp_expired : lien expiré ou déjà utilisé
+  if (lienKo) { try { history.replaceState(history.state, '', location.pathname); } catch (e) {} }
   captureReferral();
   await refreshConfig();
   setInterval(refreshConfig, 60000);
   await store.init(); migrate(); store.shiftSig = JSON.stringify(D()?.shifts || []);
   if (store.user) { try { S.reg = JSON.parse(localStorage.getItem('mes-heures:reg:' + store.user.id) || 'null'); } catch (e) {} track('open').then(syncRegistry); checkAdmin(); }
   initNav();
-  await detectLock(); if (lockWanted() && !recovering) S.locked = true;
-  try { if (S.hide && !localStorage.getItem(PRIV.k + ':vu')) { localStorage.setItem(PRIV.k + ':vu', '1'); setTimeout(() => toast('Vos montants salariaux sont masqués. Touchez l\'œil pour les afficher.'), 600); } } catch (e) {}
-  S.view = recovering ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); paintLock(); syncBadge(); S.started = true;
+  await detectLock(); if (lockWanted() && !recovering && !S.recovery) S.locked = true;
+  try { if (S.hide && !localStorage.getItem(PRIV.k + ':vu')) { localStorage.setItem(PRIV.k + ':vu', '1'); setTimeout(() => { if (!['compte', 'oubli', 'lienko', 'newpass', 'verrou'].includes(S.view)) toast('Vos montants salariaux sont masqués. Touchez l\'œil pour les afficher.'); else localStorage.removeItem(PRIV.k + ':vu'); }, 600); } } catch (e) {}
+  S.view = lienKo ? 'lienko' : recovering || S.recovery ? 'newpass' : store.data ? 'mois' : 'accueil'; render(); paintLock(); syncBadge(); S.started = true;
+  if (S.view === 'newpass') checkNpMfa();
+  if (lienKo && store.user) toast('Ce lien ne fonctionne plus : il a expiré ou a déjà servi.', true);
   if (store.user && store.data?.dirty) store.push(); })();
 }
 

@@ -65,3 +65,15 @@ téléphone et partent automatiquement dès que le script a été lancé.
   `serveur/v24-retour-arriere.sql`. Il inscrit les étapes au journal d'administration, jamais la clé.
 - Téléphone perdu : `serveur/mfa-recuperation.sql`, à lancer depuis le tableau de bord Supabase (remplacer
   `VOTRE_EMAIL`), puis réactiver tout de suite. Il n'existe pas de codes de récupération dans Supabase.
+
+## v25 : restauration de la dernière version stable
+- Prérequis (une fois) : fonction `restauration` installée sur Supabase (`serveur/fonctions/restauration/index.ts`,
+  vérification du jeton active) et secret `GITHUB_TOKEN` (jeton GitHub limité aux dépôts `mes-heures` et
+  `mes-heures-preprod`, Contents en lecture-écriture). Le jeton n'est jamais envoyé au téléphone.
+- Utilisation : centre d'administration → Paramètres → « Restaurer la dernière version stable ». La carte affiche la
+  version en ligne, la version sauvegardée, la date, le commit, l'intégrité et la disponibilité. Seul un administrateur
+  connecté avec la double authentification peut confirmer, en écrivant RESTAURER.
+- Effet : le code de l'application revient à la v24 pour tous les téléphones en 1 à 5 minutes. Le centre
+  d'administration et le dossier `serveur/` restent dans leur version récente. Aucune donnée n'est modifiée.
+  L'historique Git est conservé : la version récente reste récupérable.
+- Le moteur de paie détaillé s'éteint aussi dans le centre (Fonctionnalités) sans aucune restauration.

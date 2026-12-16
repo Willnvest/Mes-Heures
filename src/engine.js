@@ -769,7 +769,7 @@ function computePay(days, totals, p) {
  * en entier (pour un seuil d'heures sup correct) puis seules les journées du
  * mois sont retenues.
  */
-function computeMonth(shifts, params, year, month) {
+function computeMonth(shifts, params, year, month, opts = {}) {
     const first = `${year}-${pad(month)}-01`;
     const last = `${year}-${pad(month)}-${pad(daysInMonth(year, month))}`;
     const from = mondayOf(first);
@@ -779,7 +779,137 @@ function computeMonth(shifts, params, year, month) {
     const days = allDays.filter((d) => inMonth(d.date, year, month));
     const totals = sumTotals(days);
     const p = resolveParams(params, last);
-    return { year, month, totals, days, weeks: groupWeeks(days, params), pay: computePay(days, totals, p), paramsUsed: p };
+    let pay = computePay(days, totals, p);
+    // Moteur détaillé (interrupteur « moteur_detaille ») : ne modifie AUCUNE donnée enregistrée, seulement le calcul affiché.
+    if (opts.detail) {
+        const firstWorked = days.filter((d) => d.paidMin > 0).map((d) => d.date).sort()[0] || null;
+        pay = applyDetailedPayroll(pay, days, totals, p, { year, month, firstWorked, adjust: opts.adjust || null });
+    }
+    return { year, month, totals, days, weeks: groupWeeks(days, params), pay, paramsUsed: p };
+}
+
+/* =====================================================================
+ * MOTEUR DE PAIE DÉTAILLÉ (mission finale, décembre 2026)
+ * Cotisations calculées ligne par ligne sur leurs assiettes réelles, au lieu d'un taux global.
+ * Barèmes datés, par agence, avec source et niveau de fiabilité. Ajouter une agence = ajouter un barème.
+ * ===================================================================== */
+/** Plafond mensuel de la Sécurité sociale (arrêtés annuels ; 2027 : montant annoncé par le BOSS). */
+const PMSS = [['2025-01-01', 392500], ['2026-01-01', 400500], ['2027-01-01', 407500]];
+function pmssCents(dateStr) { let v = null; for (const [d, c] of PMSS) if (dateStr >= d) v = c; return v; }
+/**
+ * Barèmes. Chaque ligne : id, libellé, assiette, taux salarial (%), source, fiabilité.
+ * Assiettes : brut | plafonnee (brut dans la limite du plafond) | heuresHorsHS (€ par heure hors heures sup)
+ *             | csg (98,25 % du brut hors HS + parts patronales prévoyance/santé) | csgHS (98,25 % des HS) | hs (réduction).
+ */
+const BAREMES = {
+    accesud: [{
+        id: 'accesud-2026', du: '2025-01-01', au: '2027-12-31', niveau: 'calibree',
+        nom: 'Accesud : barème lu sur le bulletin d\'octobre 2026',
+        sources: ['bulletin Accesud du 14/10 au 31/10/2026 (détail ligne par ligne)', 'bulletin Accesud de novembre 2026 (totaux)'],
+        // Heures du samedi = « Hrs Sup 150 % » sur le bulletin (27 h en octobre 2026) ; taux majoré arrondi au centime (18,47 €).
+        hs: { categories: ['saturday', 'overtime'], tauxArrondi: true },
+        prevoyancePatronalePct: 0.6527, // non imprimé : 9,20 € / 1 409,63 € (octobre 2026) ; confirmé par la base CSG 909,36 €
+        lignes: [
+            { id: 'prevoyance', libelle: 'Complémentaire incapacité, invalidité, décès', assiette: 'brut', taux: 0.567, fiab: 'bulletin' },
+            { id: 'sante', libelle: 'Complémentaire santé', assiette: 'heuresHorsHS', centsParHeure: 8.75, fiab: 'bulletin', note: 'taux imprimé arrondi (0,087) ; valeur exacte déduite du bulletin d\'octobre 2026' },
+            { id: 'vieillesse_plaf', libelle: 'Retraite : sécurité sociale plafonnée', assiette: 'plafonnee', taux: 6.9, fiab: 'bulletin' },
+            { id: 'vieillesse_deplaf', libelle: 'Retraite : sécurité sociale déplafonnée', assiette: 'brut', taux: 0.4, fiab: 'bulletin' },
+            { id: 'compl_t1', libelle: 'Retraite complémentaire tranche 1', assiette: 'plafonnee', taux: 4.01, composantes: [3.15, 0.86], fiab: 'bulletin', note: 'AGIRC-ARRCO 3,15 % + CEG 0,86 %, arrondies séparément' },
+            { id: 'csg_ded', libelle: 'CSG déductible de l\'impôt sur le revenu', assiette: 'csg', taux: 6.8, fiab: 'bulletin' },
+            { id: 'csg_nd', libelle: 'CSG/CRDS non déductible de l\'impôt sur le revenu', assiette: 'csg', taux: 2.9, fiab: 'bulletin' },
+            { id: 'csg_hs', libelle: 'CSG/CRDS sur heures supplémentaires (non déductible)', assiette: 'csgHS', taux: 9.7, fiab: 'bulletin' },
+            { id: 'exo_hs', libelle: 'Exonération URSSAF des heures supplémentaires', assiette: 'hs', taux: 11.31, reduction: true, fiab: 'bulletin' },
+        ],
+    }],
+    // Adecco, Manpower, autres : AUCUN bulletin disponible. Seuls les taux légaux nationaux visibles sur le bulletin 2026
+    // sont repris ; la prévoyance et la complémentaire santé propres à l'agence sont inconnues et NE SONT PAS comptées.
+    commun: [{
+        id: 'commun-2026', du: '2025-01-01', au: '2027-12-31', niveau: 'initiale',
+        nom: 'Modèle commun provisoire (aucun bulletin de cette agence)',
+        sources: ['taux légaux lus sur un bulletin 2026 (retraite, CSG/CRDS, exonération des heures sup)'],
+        hs: { categories: ['overtime'], tauxArrondi: false },
+        prevoyancePatronalePct: 0,
+        lignes: [
+            { id: 'vieillesse_plaf', libelle: 'Retraite : sécurité sociale plafonnée', assiette: 'plafonnee', taux: 6.9, fiab: 'legal' },
+            { id: 'vieillesse_deplaf', libelle: 'Retraite : sécurité sociale déplafonnée', assiette: 'brut', taux: 0.4, fiab: 'legal' },
+            { id: 'compl_t1', libelle: 'Retraite complémentaire tranche 1', assiette: 'plafonnee', taux: 4.01, composantes: [3.15, 0.86], fiab: 'legal' },
+            { id: 'csg_ded', libelle: 'CSG déductible de l\'impôt sur le revenu', assiette: 'csg', taux: 6.8, fiab: 'legal' },
+            { id: 'csg_nd', libelle: 'CSG/CRDS non déductible de l\'impôt sur le revenu', assiette: 'csg', taux: 2.9, fiab: 'legal' },
+            { id: 'csg_hs', libelle: 'CSG/CRDS sur heures supplémentaires (non déductible)', assiette: 'csgHS', taux: 9.7, fiab: 'legal' },
+            { id: 'exo_hs', libelle: 'Exonération URSSAF des heures supplémentaires', assiette: 'hs', taux: 11.31, reduction: true, fiab: 'legal' },
+        ],
+        manque: 'Prévoyance et complémentaire santé de l\'agence inconnues, non comptées (chez Accesud : environ 1 % du brut). Le net peut être un peu surestimé.',
+    }],
+};
+function pickBareme(agency, dateStr) {
+    const list = BAREMES[agency] || BAREMES.commun;
+    return list.find((b) => dateStr >= b.du && dateStr <= b.au) || null;
+}
+const NIVEAUX = { initiale: 'Estimation initiale', calibree: 'Estimation calibrée', verifiee: 'Estimation vérifiée' };
+
+function applyDetailedPayroll(pay, days, totals, p, ctx) {
+    const last = `${ctx.year}-${pad(ctx.month)}-${pad(daysInMonth(ctx.year, ctx.month))}`;
+    const b = pickBareme(p.agency, last);
+    if (!b) return { ...pay, detail: { indisponible: 'Aucun barème détaillé pour cette période : calcul au taux global.' } };
+    const incertitudes = [];
+    const rate = p.hourlyRateCents;
+    const satH = (totals.saturdayMin || 0) / 60;
+    const satPct = p.premiums.saturdayPct ?? 100;
+    let lines = pay.lines.map((l) => ({ ...l }));
+    let gross = pay.grossCents;
+    // 1. Taux majoré arrondi au centime, comme sur le bulletin (18,47 € au lieu de 18,465 €).
+    if (b.hs.tauxArrondi && satH > 0 && satPct > 100) {
+        const majore = r((rate * satPct) / 100);
+        const sat = r(satH * (majore - rate));
+        const li = lines.find((l) => l.code === 'MAJ_SAM');
+        if (li) { gross += sat - li.amountCents; li.amountCents = sat; li.base = `${li.base} · taux ${euros(majore)} / h`; }
+    }
+    // 2. Heures supplémentaires au sens du bulletin (montant brut total de ces heures).
+    let hsCents = 0, hsMin = 0;
+    if (b.hs.categories.includes('saturday') && satPct > 100) { hsCents += r(satH * r((rate * satPct) / 100)); hsMin += totals.saturdayMin || 0; }
+    if (b.hs.categories.includes('overtime') && totals.overtimeMin) { hsCents += r((totals.overtimeMin / 60) * rate) + pay.overtimeCents; hsMin += totals.overtimeMin; }
+    hsCents = Math.min(hsCents, gross);
+    // 3. Plafond de la sécurité sociale, au prorata des jours calendaires depuis le premier jour travaillé du mois.
+    const pmss = pmssCents(last); const dim = daysInMonth(ctx.year, ctx.month);
+    const startDay = ctx.firstWorked ? Number(ctx.firstWorked.slice(8, 10)) : 1;
+    const plafond = r((pmss * (dim - startDay + 1)) / dim);
+    if (gross > plafond) incertitudes.push('Brut au-dessus du plafond de la sécurité sociale : cotisations de tranche 2 non estimées (aucun bulletin disponible dans ce cas).');
+    if (startDay > 1) incertitudes.push(`Plafond calculé au prorata à partir du ${startDay} (premier jour travaillé du mois) : l'agence le calcule à partir du début du contrat.`);
+    if (ctx.year !== 2026) incertitudes.push(`Taux lus sur un bulletin 2026 appliqués en ${ctx.year} : non vérifiés sur un bulletin détaillé de ${ctx.year}.`);
+    // 4. Lignes de cotisations.
+    const heuresHorsHS = Math.max(0, (totals.paidMin - hsMin) / 60);
+    const out = []; let santeCents = 0;
+    const amt = (base, taux) => r((base * taux) / 100);
+    for (const ln of b.lignes.filter((x) => x.assiette !== 'csg' && x.assiette !== 'csgHS' && x.assiette !== 'hs')) {
+        let base, montant;
+        if (ln.assiette === 'brut') { base = gross; montant = amt(base, ln.taux); }
+        else if (ln.assiette === 'plafonnee') { base = Math.min(gross, plafond); montant = ln.composantes ? ln.composantes.reduce((a, t) => a + amt(base, t), 0) : amt(base, ln.taux); }
+        else if (ln.assiette === 'heuresHorsHS') { base = heuresHorsHS; montant = r(heuresHorsHS * ln.centsParHeure); santeCents = montant; }
+        out.push({ id: ln.id, libelle: ln.libelle, base, unite: ln.assiette === 'heuresHorsHS' ? 'h' : '€', taux: ln.taux ?? ln.centsParHeure / 100, montantCents: -montant, fiab: ln.fiab, note: ln.note });
+    }
+    const csgBase = r(0.9825 * (gross - hsCents)) + r((gross * b.prevoyancePatronalePct) / 100) + santeCents;
+    const csgHSBase = 0.9825 * hsCents; // garde les millièmes, comme le bulletin (489,963)
+    for (const ln of b.lignes.filter((x) => ['csg', 'csgHS', 'hs'].includes(x.assiette))) {
+        const base = ln.assiette === 'csg' ? csgBase : ln.assiette === 'csgHS' ? csgHSBase : hsCents;
+        if (!base) continue;
+        const m = amt(base, ln.taux);
+        out.push({ id: ln.id, libelle: ln.libelle, base, unite: '€', taux: ln.taux, montantCents: ln.reduction ? m : -m, fiab: ln.fiab });
+    }
+    const contributionsCents = -out.reduce((a, l) => a + l.montantCents, 0);
+    const exonerationCents = out.filter((l) => l.id === 'exo_hs').reduce((a, l) => a + l.montantCents, 0);
+    const netBeforeTaxCents = gross - contributionsCents + pay.indemnitiesNotSubjectCents;
+    const withholdingCents = r(((gross - contributionsCents) * p.net.withholdingTaxPct) / 100);
+    const netAfterTaxCents = netBeforeTaxCents - withholdingCents;
+    const acompteCents = Math.max(0, ctx.adjust?.acompteCents || 0), retenuesCents = Math.max(0, ctx.adjust?.retenuesCents || 0);
+    const netAPayerCents = netAfterTaxCents - acompteCents - retenuesCents;
+    if (b.manque) incertitudes.push(b.manque);
+    const assumptions = pay.assumptions.filter((a) => !/^Cotisations salariales estimées/.test(a)).concat(
+        `Cotisations calculées ligne par ligne (${b.nom}). ${NIVEAUX[b.niveau]}. Le net reste une ESTIMATION, pas un montant garanti.`);
+    return {
+        ...pay, lines, grossCents: gross, contributionsCents, netBeforeTaxCents, withholdingCents, netAfterTaxCents, assumptions,
+        detail: { bareme: b.id, nom: b.nom, niveau: b.niveau, niveauLibelle: NIVEAUX[b.niveau], sources: b.sources, plafondCents: plafond, hsCents,
+            heuresHorsHS, lignes: out, exonerationCents, acompteCents, retenuesCents, netAPayerCents, incertitudes },
+    };
 }
 /** Taux de cotisations déduit d'un bulletin réel (brut et net avant impôt). */
 function calibrateContributionsPct(grossCents, netBeforeTaxCents, notSubjectCents = 0) {
@@ -1274,7 +1404,7 @@ tr.month td { background: #0b1f33; color: #fff; font-weight: 700; }
 </tbody></table></div><div>
 <table class="pay"><thead><tr><th>Rémunération estimée</th><th>Base</th><th>Montant</th></tr></thead><tbody>${payRows}
 <tr class="tot"><td>Total brut estimé</td><td></td><td class="num">${euros(p.grossCents)}</td></tr>
-<tr><td>Cotisations estimées (${m.paramsUsed.net.contributionsPct} %)</td><td></td><td class="num">−${euros(p.contributionsCents)}</td></tr>
+${p.detail?.lignes ? p.detail.lignes.map((l) => `<tr><td style="text-align:left">${l.libelle}</td><td>${l.unite === 'h' ? `${Math.round(l.base * 100) / 100} h × ${l.taux} €` : `${euros(Math.round(l.base))} × ${l.taux} %`}</td><td class="num">${l.montantCents > 0 ? '+' : '−'}${euros(Math.abs(l.montantCents))}</td></tr>`).join('') + `<tr><td>Total des cotisations (${p.detail.niveauLibelle.toLowerCase()})</td><td></td><td class="num">−${euros(p.contributionsCents)}</td></tr>` : `<tr><td>Cotisations estimées (${m.paramsUsed.net.contributionsPct} %)</td><td></td><td class="num">−${euros(p.contributionsCents)}</td></tr>`}
 ${p.indemnitiesNotSubjectCents ? `<tr><td>Indemnités non soumises</td><td></td><td class="num">${euros(p.indemnitiesNotSubjectCents)}</td></tr>` : ''}
 <tr class="tot"><td>Net estimé avant impôt</td><td></td><td class="num">${euros(p.netBeforeTaxCents)}</td></tr>
 ${p.withholdingCents ? `<tr><td>Prélèvement à la source estimé</td><td></td><td class="num">−${euros(p.withholdingCents)}</td></tr><tr class="tot"><td>Net estimé après impôt</td><td></td><td class="num">${euros(p.netAfterTaxCents)}</td></tr>` : ''}
@@ -1298,8 +1428,18 @@ function buildReleveSheet(m, employeeName, notes = {}) {
     for (const l of m.pay.lines)
         aoa.push([l.label, l.base ?? '', '', '', '', '', '', l.amountCents / 100]);
     aoa.push(['Total brut estimé', '', '', '', '', '', '', m.pay.grossCents / 100]);
-    aoa.push(['Cotisations estimées', `${String(m.paramsUsed.net.contributionsPct).replace('.', ',')} % du brut`, '', '', '', '', '', -m.pay.contributionsCents / 100]);
+    if (m.pay.detail?.lignes) {
+        for (const l of m.pay.detail.lignes)
+            aoa.push([l.libelle, l.unite === 'h' ? `${String(Math.round(l.base * 100) / 100).replace('.', ',')} h × ${String(l.taux).replace('.', ',')} €` : `${String((Math.round(l.base) / 100).toFixed(2)).replace('.', ',')} € × ${String(l.taux).replace('.', ',')} %`, '', '', '', '', '', l.montantCents / 100]);
+        aoa.push([`Total des cotisations (${m.pay.detail.niveauLibelle.toLowerCase()})`, '', '', '', '', '', '', -m.pay.contributionsCents / 100]);
+    }
+    else
+        aoa.push(['Cotisations estimées', `${String(m.paramsUsed.net.contributionsPct).replace('.', ',')} % du brut`, '', '', '', '', '', -m.pay.contributionsCents / 100]);
     aoa.push(['Net estimé avant impôt', '', '', '', '', '', '', m.pay.netBeforeTaxCents / 100]);
+    if (m.pay.detail?.lignes && (m.pay.detail.acompteCents || m.pay.detail.retenuesCents)) {
+        aoa.push(['Acompte et autres retenues', '', '', '', '', '', '', -(m.pay.detail.acompteCents + m.pay.detail.retenuesCents) / 100]);
+        aoa.push(['Net à payer estimé', '', '', '', '', '', '', m.pay.detail.netAPayerCents / 100]);
+    }
     aoa.push([]);
     aoa.push(['Estimation non contractuelle — seul le bulletin de paie fait foi.']);
     return aoa;

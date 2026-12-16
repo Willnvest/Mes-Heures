@@ -7,6 +7,14 @@ Les données restent sur le téléphone. L'application se met à jour automatiqu
 
 
 ## Journal des versions
+- **v25 (en préparation)** :
+  - Restauration en un clic de la dernière version stable (v24, commit 9affc95) depuis le centre d'administration :
+    fonction serveur `serveur/fonctions/restauration/` (administrateur + double authentification + mot RESTAURER),
+    nouveau commit au-dessus de l'historique, jamais de modification de la base de données.
+  - Mot de passe oublié : écran dédié, réponse identique que le compte existe ou non, liens expirés ou déjà utilisés
+    signalés, code de double authentification exigé pour les comptes protégés, autres appareils déconnectés.
+  - Moteur de paie détaillé (interrupteur du centre d'administration, éteint par défaut) : cotisations ligne par ligne,
+    niveau de fiabilité, acompte et autres retenues, exports PDF et Excel détaillés.
 - **15 décembre 2026 — v24** :
   - Double authentification du centre d'administration utilisable depuis un seul téléphone : clé à copier,
     saisie manuelle guidée, QR code corrigé, activations abandonnées supprimées, clé jamais conservée,
