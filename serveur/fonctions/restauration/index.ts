@@ -15,17 +15,24 @@ const STABLE = {
 };
 // Dossiers repris de la version EN LIGNE lors d'une restauration : le centre d'administration (pour garder ce
 // bouton et l'état de la restauration) et les scripts serveur (documentation, non exécutés par le site).
-const KEEP = ['admin', 'serveur'];
+// CNAME : nom de domaine du site (mesheures.willnvest.fr depuis le 21/12/2026). Absent de la v24 : sans lui, une
+// restauration déconnecterait le domaine et changerait l'adresse (et donc les données locales) de tous les téléphones.
+// vendor : bibliothèques servies par l'application depuis la v26 (2eb8e58) ; le centre d'administration charge
+// ../vendor/supabase.js. Sans ce dossier, le centre (et ce bouton) ne fonctionnerait plus après une restauration.
+const KEEP = ['admin', 'serveur', 'CNAME', 'vendor'];
 const TARGETS: Record<string, { repo: string; site: string; branch: string }> = {
-  production: { repo: 'Willnvest/mes-heures', site: 'https://willnvest.github.io/Mes-Heures/', branch: 'main' },
+  production: { repo: 'Willnvest/mes-heures', site: 'https://mesheures.willnvest.fr/', branch: 'main' },
   preproduction: { repo: 'Willnvest/mes-heures-preprod', site: 'https://willnvest.github.io/mes-heures-preprod/', branch: 'main' },
 };
 const GH = Deno.env.get('GITHUB_API') || 'https://api.github.com';
-const CORS = {
-  'Access-Control-Allow-Origin': Deno.env.get('CORS_ORIGIN') || 'https://willnvest.github.io',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+// Origines autorisées à appeler la fonction depuis un navigateur (le contrôle d'accès réel reste le jeton + aal2).
+const ORIGINES = (Deno.env.get('CORS_ORIGIN') || 'https://mesheures.willnvest.fr,https://willnvest.github.io').split(',').map((x) => x.trim());
+let CORS: Record<string, string> = {};
+function corsPour(req: Request) {
+  const o = req.headers.get('Origin') || '';
+  const ok = ORIGINES.includes('*') ? '*' : ORIGINES.includes(o) ? o : ORIGINES[0];
+  return { 'Access-Control-Allow-Origin': ok, Vary: 'Origin', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+}
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' } });
 
@@ -143,6 +150,7 @@ async function restaurer(t: { repo: string; site: string; branch: string }, who:
 }
 
 Deno.serve(async (req: Request) => {
+  CORS = corsPour(req);
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { erreur: 'METHODE' });
   try {
