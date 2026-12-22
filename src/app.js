@@ -154,7 +154,7 @@ const authError = (e) => {
 
 /* ====================== Outils ====================== */
 const APP_URL = 'https://willnvest.github.io/Mes-Heures/';
-const APP_VERSION = '2026.12.15-v25';
+const APP_VERSION = '2026.12.22-v26';
 
 /* ====================== Contrôle à distance (centre d'administration) ======================
    La configuration (arrêt général, message, interrupteurs) est lue dans Supabase au démarrage, toutes les minutes
@@ -992,8 +992,8 @@ V.confidentialite = () => {
   ${sec('Estimation du salaire : avertissement', `<p>${esc(AVERTISSEMENT)}</p>`)}
   ${sec('Où sont les données', `<p><b>Sur votre téléphone</b>, pour que l'application marche même sans réseau.</p>
     <p><b>Dans votre compte en ligne</b>, chez Supabase (hébergeur de bases de données), région : ${todo(PRIVACY.regionServeur, 'région du serveur Supabase')}.</p>
-    <p>L'application elle-même est publiée par GitHub Pages. Des bibliothèques de programmes (connexion, PDF, Excel) sont chargées depuis les services jsDelivr et cdnjs (Cloudflare). Ces services voient l'adresse IP de votre téléphone quand l'application se charge, mais pas vos données.</p>
-    <p class="small">Prestataires utilisés : Supabase (comptes et données), GitHub (publication de l'application), jsDelivr et cdnjs/Cloudflare (bibliothèques).</p>`)}
+    <p>L'application elle-même est publiée par GitHub Pages. Les bibliothèques de programmes (connexion, PDF, Excel) et la police d'écriture sont fournies par l'application elle-même : aucun autre service n'est contacté au chargement.</p>
+    <p class="small">Prestataires utilisés : Supabase (comptes et données), GitHub (publication de l'application).</p>`)}
   ${sec('Qui peut voir vos informations', `<p><b>Vos heures et vos montants : vous seul</b>, une fois connecté. Le serveur vérifie à chaque demande que la ligne de données appartient bien au compte connecté : un collègue ne peut ni lire ni modifier vos données, même avec l'application.</p>
     <p><b>Le registre, l'activité et le parrainage</b> sont visibles par le responsable de l'application dans un espace d'administration protégé (compte administrateur vérifié par le serveur, double authentification possible). Il y voit aussi le nombre de journées enregistrées, jamais leur contenu.</p>
     <p>Le responsable, en tant qu'administrateur du serveur, a techniquement accès à la base. Il s'engage à ne pas consulter vos heures, sauf à votre demande, par exemple pour vous aider à récupérer vos données. Chaque action d'administration est inscrite dans un journal.</p>`)}

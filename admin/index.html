@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; connect-src 'self' https://mrkplkaornwpowbfyhhy.supabase.co wss://mrkplkaornwpowbfyhhy.supabase.co; img-src 'self' data: blob:; script-src 'self' 'sha256-XaVc1E9fpkIgCrMi9ONbjY9q95d5DVAlO5khvUHLU38='">
 <title>Mes heures · Centre d'administration</title>
 <style>
 :root{--bg:#0b1220;--card:#131c2e;--card2:#1a2540;--ink:#eef2f8;--mut:#9aa6bd;--line:#26324d;--acc:#4a9de8;--ok:#3ccf8e;--warn:#f5a524;--bad:#ff5c5c;--rad:16px}
@@ -47,7 +48,7 @@ table{width:100%;border-collapse:collapse;font-size:14.5px}th,td{text-align:left
 code{background:var(--card2);padding:2px 6px;border-radius:6px;word-break:break-all}
 code.key{font-size:17px;letter-spacing:1px;user-select:all}.mfa{border-top:1px solid var(--line,#2a3550);margin-top:12px;padding-top:8px}.mfa ol{padding-left:20px}
 </style>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+<script src="../vendor/supabase.js"></script>
 </head>
 <body>
 <header id="hdr" hidden><div class="top"><a id="backapp" href="../" hidden style="color:inherit;text-decoration:none;font-size:22px;padding:0 6px">‹</a><h1>Mes heures · Administration</h1><span id="hstate"></span></div><nav id="nav"></nav></header>
@@ -389,7 +390,7 @@ async function allRows() {
 }
 const COLS = [['user_id', 'Identifiant'], ['last_name', 'Nom'], ['first_name', 'Prénom'], ['email', 'E-mail'], ['phone', 'Téléphone'], ['interim_number', 'N° d\'intérimaire'], ['agency_label', 'Agence d\'intérim'], ['profile_completed_at', 'Profil complété le'], ['created_at', 'Inscription'], ['status', 'Statut'], ['last_login_at', 'Dernière connexion'], ['last_active_at', 'Dernière activité'], ['last_seen_at', 'Dernière utilisation'], ['app_version', 'Version'], ['device_type', 'Appareil'], ['os_version', 'Système'], ['referral_code', 'Code de partage'], ['referred_by_code', 'Venu par le code'], ['referrals', 'Inscriptions apportées']];
 function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
-function loadXlsx() { return window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload = ok; s.onerror = () => no(new Error('Bibliothèque Excel indisponible (réseau).')); document.head.appendChild(s); }); }
+function loadXlsx() { return window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = '../vendor/xlsx.full.min.js'; s.onload = ok; s.onerror = () => no(new Error('Bibliothèque Excel indisponible (réseau).')); document.head.appendChild(s); }); }
 
 /* ---------- Actions ---------- */
 document.addEventListener('click', async (ev) => {

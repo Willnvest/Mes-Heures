@@ -1,0 +1,2 @@
+# Bibliothèques servies telles quelles : leur empreinte est contrôlée par build.py --verifier.
+vendor/** binary

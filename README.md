@@ -7,6 +7,13 @@ Les données restent sur le téléphone. L'application se met à jour automatiqu
 
 
 ## Journal des versions
+- **22 décembre 2026 — v26 (sécurité)** : les bibliothèques (connexion Supabase 2.49.4, jsPDF 4.2.1, jspdf-autotable 5.0.9,
+  SheetJS 0.20.3) et la police Manrope sont servies par l'application (`vendor/`, licences jointes) : plus aucun appel à
+  jsDelivr, cdnjs ou Google Fonts. jsPDF 2.5.1 et SheetJS 0.18.5 avaient des failles publiées. Politique de sécurité (CSP)
+  sur l'application, l'administration et la page de partage : seuls les scripts du site s'exécutent, connexions limitées
+  au serveur Supabase de MES HEURES. `python build.py` recalcule la CSP ; `python build.py --verifier` contrôle pages,
+  empreintes des bibliothèques et absence de ressource externe. Hors connexion, la copie de la version en cours est
+  servie avant les anciennes. Aucun changement serveur, aucune donnée modifiée.
 - **v25 (en préparation)** :
   - Restauration en un clic de la dernière version stable (v24, commit 9affc95) depuis le centre d'administration :
     fonction serveur `serveur/fonctions/restauration/` (administrateur + double authentification + mot RESTAURER),

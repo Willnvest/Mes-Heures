@@ -12,8 +12,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Mes heures">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <style>
+@font-face{font-family:'Manrope';font-style:normal;font-weight:500 800;font-display:swap;src:url(vendor/manrope-latin.woff2) format('woff2')}
 /* VOICE: simple, direct, rassurant — un outil qu'on ouvre en deux secondes sur le quai
    IDEA: la fiche de paie de poche : un bandeau de chiffres, puis la liste des journées
    PICTURE: le bandeau bleu du mois avec les heures et le salaire en grand
@@ -129,9 +131,9 @@ body.locked>*:not(#lockscreen):not(#toast):not(#modal){display:none!important}#l
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="modal"></div>
 <div id="install" role="dialog" aria-label="Installer l'application"></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/jspdf.umd.min.js"></script>
+<script src="vendor/jspdf.plugin.autotable.min.js"></script>
 <script>
 const LOGO = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="18" fill="#14365C"/><circle cx="32" cy="34" r="17" fill="none" stroke="#fff" stroke-width="4"/><path d="M32 23v11l7 5" fill="none" stroke="#FF9F43" stroke-width="4" stroke-linecap="round"/><path d="M27 9h10" stroke="#fff" stroke-width="4" stroke-linecap="round"/></svg>';
