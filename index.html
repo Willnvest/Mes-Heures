@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Mes heures">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; connect-src 'self' https://mrkplkaornwpowbfyhhy.supabase.co wss://mrkplkaornwpowbfyhhy.supabase.co; img-src 'self' data: blob:; worker-src 'self'; script-src 'self' 'sha256-g4Fw9aTOYg/p5YOnwqA9GJzxxU47YtTCsET5D5yxD3I='">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; connect-src 'self' https://mrkplkaornwpowbfyhhy.supabase.co wss://mrkplkaornwpowbfyhhy.supabase.co; img-src 'self' data: blob:; worker-src 'self'; script-src 'self' 'sha256-wgeFXPJ3g60F8+tTzFRDM2rk2eWzDi6mze6vLjHnVK0='">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <style>
 @font-face{font-family:'Manrope';font-style:normal;font-weight:500 800;font-display:swap;src:url(vendor/manrope-latin.woff2) format('woff2')}
@@ -932,7 +932,8 @@ function computeMonth(shifts, params, year, month, opts = {}) {
  * Cotisations calculées ligne par ligne sur leurs assiettes réelles, au lieu d'un taux global.
  * Barèmes datés, par agence, avec source et niveau de fiabilité. Ajouter une agence = ajouter un barème.
  * ===================================================================== */
-/** Plafond mensuel de la Sécurité sociale (arrêtés annuels ; 2027 : montant annoncé par le BOSS). */
+/** Plafond mensuel de la Sécurité sociale (arrêtés annuels). 2025 : arrêté du 19/12/2024 ; 2026 : arrêté du 22/12/2025 (JO 23/12/2025) ;
+ *  2027 : arrêté du 18/11/2026 (JO 28/11/2026), vérifié le 22/12/2026. */
 const PMSS = [['2025-01-01', 392500], ['2026-01-01', 400500], ['2027-01-01', 407500]];
 function pmssCents(dateStr) { let v = null; for (const [d, c] of PMSS) if (dateStr >= d) v = c; return v; }
 /**
@@ -985,6 +986,59 @@ function pickBareme(agency, dateStr) {
     return list.find((b) => dateStr >= b.du && dateStr <= b.au) || null;
 }
 const NIVEAUX = { initiale: 'Estimation initiale', calibree: 'Estimation calibrée', verifiee: 'Estimation vérifiée' };
+
+/* =====================================================================
+ * RÉFÉRENTIEL DES RÈGLES DE PAIE (SENTINEL 2.0, lot D)
+ * Une ligne par règle : agence, règle, valeur, assiette, date d'entrée en vigueur, source, statut, date de dernière vérification.
+ * Statuts : confirmee  = lue sur un document réel (bulletin, relevé, texte officiel) ET recalculée au centime ;
+ *           deduite    = obtenue par calcul à partir de montants d'un document, ou taux légal appliqué sans bulletin de l'agence ;
+ *           provisoire = valeur d'attente (minimum légal ou reprise d'une autre agence), en attendant un justificatif ;
+ *           inconnue   = aucune information : la règle n'est PAS comptée.
+ * Ce référentiel DÉCRIT les règles utilisées ; il ne modifie aucun calcul. referentielEcarts() vérifie qu'il correspond
+ * exactement aux valeurs du moteur (tests/referentiel-paie.mjs) : une règle ne peut pas changer sans que ce tableau change.
+ * ===================================================================== */
+const STATUTS_REGLE = { confirmee: 'Confirmée', deduite: 'Déduite', provisoire: 'Provisoire', inconnue: 'Inconnue' };
+const SRC_OCT = 'bulletin Accesud du 14/10 au 31/10/2026 (détail ligne par ligne)';
+const REFERENTIEL_PAIE = [
+    // --- Plafond de la Sécurité sociale (tous) ---
+    { id: 'pmss-2025', agence: 'toutes', regle: 'Plafond mensuel de la Sécurité sociale', valeur: 392500, unite: 'centimes', assiette: '—', du: '2025-01-01', source: 'arrêté du 19/12/2024', statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'pmss-2026', agence: 'toutes', regle: 'Plafond mensuel de la Sécurité sociale', valeur: 400500, unite: 'centimes', assiette: '—', du: '2026-01-01', source: 'arrêté du 22/12/2025 (JO 23/12/2025) ; plafond proratisé du bulletin d\'octobre 2026 retrouvé au centime', statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'pmss-2027', agence: 'toutes', regle: 'Plafond mensuel de la Sécurité sociale', valeur: 407500, unite: 'centimes', assiette: '—', du: '2027-01-01', source: 'arrêté du 18/11/2026 (JO 28/11/2026)', statut: 'confirmee', verifieLe: '2026-12-22' },
+    // --- Accesud : cotisations salariales (barème accesud-2026) ---
+    { id: 'accesud:prevoyance', agence: 'accesud', regle: 'Complémentaire incapacité, invalidité, décès', valeur: 0.567, unite: '%', assiette: 'brut', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:sante', agence: 'accesud', regle: 'Complémentaire santé', valeur: 8.75, unite: 'centimes par heure', assiette: 'heures hors heures sup', du: '2026-10-14', source: SRC_OCT + ' : montant ÷ heures (taux imprimé arrondi 0,087)', statut: 'deduite', verifieLe: '2026-12-15' },
+    { id: 'accesud:vieillesse_plaf', agence: 'accesud', regle: 'Retraite : sécurité sociale plafonnée', valeur: 6.9, unite: '%', assiette: 'brut plafonné', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:vieillesse_deplaf', agence: 'accesud', regle: 'Retraite : sécurité sociale déplafonnée', valeur: 0.4, unite: '%', assiette: 'brut', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:compl_t1', agence: 'accesud', regle: 'Retraite complémentaire tranche 1 (3,15 % + 0,86 %)', valeur: 4.01, unite: '%', assiette: 'brut plafonné', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:csg_ded', agence: 'accesud', regle: 'CSG déductible', valeur: 6.8, unite: '%', assiette: '98,25 % du brut hors HS + parts patronales prévoyance et santé', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:csg_nd', agence: 'accesud', regle: 'CSG/CRDS non déductible', valeur: 2.9, unite: '%', assiette: 'idem CSG déductible', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:csg_hs', agence: 'accesud', regle: 'CSG/CRDS sur heures supplémentaires', valeur: 9.7, unite: '%', assiette: '98,25 % des heures sup', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:exo_hs', agence: 'accesud', regle: 'Exonération des heures supplémentaires', valeur: 11.31, unite: '%', assiette: 'heures sup (réduction)', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:prevoyance_patronale', agence: 'accesud', regle: 'Part patronale prévoyance (entre dans l\'assiette CSG)', valeur: 0.6527, unite: '%', assiette: 'brut', du: '2026-10-14', source: SRC_OCT + ' : 9,20 € ÷ 1 409,63 €, confirmé par la base CSG', statut: 'deduite', verifieLe: '2026-12-15' },
+    // --- Commun (Adecco, Manpower, autres) : aucun bulletin de ces agences ---
+    ...[['vieillesse_plaf', 'Retraite : sécurité sociale plafonnée', 6.9, 'brut plafonné'], ['vieillesse_deplaf', 'Retraite : sécurité sociale déplafonnée', 0.4, 'brut'],
+        ['compl_t1', 'Retraite complémentaire tranche 1', 4.01, 'brut plafonné'], ['csg_ded', 'CSG déductible', 6.8, 'assiette CSG'], ['csg_nd', 'CSG/CRDS non déductible', 2.9, 'assiette CSG'],
+        ['csg_hs', 'CSG/CRDS sur heures supplémentaires', 9.7, '98,25 % des heures sup'], ['exo_hs', 'Exonération des heures supplémentaires', 11.31, 'heures sup (réduction)']]
+        .map(([k, regle, valeur, assiette]) => ({ id: 'commun:' + k, agence: 'commun', regle, valeur, unite: '%', assiette, du: '2025-01-01', source: 'taux légal national lu sur un bulletin Accesud 2026 (aucun bulletin de l\'agence)', statut: 'deduite', verifieLe: '2026-12-15' })),
+    { id: 'commun:prevoyance', agence: 'commun', regle: 'Prévoyance de l\'agence', valeur: null, unite: '%', assiette: 'brut', du: null, source: 'aucun document', statut: 'inconnue', verifieLe: null },
+    { id: 'commun:sante', agence: 'commun', regle: 'Complémentaire santé de l\'agence', valeur: null, unite: '—', assiette: '—', du: null, source: 'aucun document', statut: 'inconnue', verifieLe: null },
+];
+/** Contrôle : chaque ligne des barèmes et du plafond doit avoir sa ligne au référentiel, avec la même valeur. Renvoie la liste des écarts. */
+function referentielEcarts() {
+    const ecarts = []; const R = Object.fromEntries(REFERENTIEL_PAIE.map((r) => [r.id, r]));
+    for (const r of REFERENTIEL_PAIE) {
+        if (!STATUTS_REGLE[r.statut]) ecarts.push(r.id + ' : statut inconnu');
+        if (r.statut !== 'inconnue' && (r.valeur == null || !r.source || !r.verifieLe || !r.du)) ecarts.push(r.id + ' : valeur, source, date d\'effet ou date de vérification manquante');
+    }
+    for (const [d, c] of PMSS) { const r = R['pmss-' + d.slice(0, 4)]; if (!r || r.valeur !== c || r.du !== d) ecarts.push('plafond ' + d + ' absent ou différent'); }
+    for (const [agence, list] of Object.entries(BAREMES)) for (const b of list) {
+        for (const l of b.lignes) { const r = R[agence + ':' + l.id]; const v = l.centsParHeure ?? l.taux; if (!r || r.valeur !== v) ecarts.push(agence + ':' + l.id + ' absent ou différent'); }
+        if (b.prevoyancePatronalePct) { const r = R[agence + ':prevoyance_patronale']; if (!r || r.valeur !== b.prevoyancePatronalePct) ecarts.push(agence + ':prevoyance_patronale absent ou différent'); }
+        // Un barème « calibré » ou « vérifié » ne peut contenir que des règles confirmées ou déduites.
+        if (b.niveau !== 'initiale' && REFERENTIEL_PAIE.some((r) => r.agence === agence && ['provisoire', 'inconnue'].includes(r.statut))) ecarts.push(b.id + ' : niveau « ' + b.niveau + ' » avec une règle provisoire ou inconnue');
+    }
+    return ecarts;
+}
 
 function applyDetailedPayroll(pay, days, totals, p, ctx) {
     const last = `${ctx.year}-${pad(ctx.month)}-${pad(daysInMonth(ctx.year, ctx.month))}`;
@@ -1624,7 +1678,21 @@ const store = {
     try { for (const k of Object.keys(localStorage)) if (/^sb-.*-auth-token$/.test(k)) { const v = JSON.parse(localStorage.getItem(k)); if (v?.user?.id) return v.user; } } catch (e) {}
     return null;
   },
-  /** Récupère les données du compte et les fusionne avec celles du téléphone (la version la plus récente gagne). */
+  /** Versions mises de côté sur ce téléphone : copie gardée AVANT tout remplacement (conflit entre appareils,
+      version du compte remplacée, restauration d'une version). Les 10 dernières, sur ce téléphone seulement. */
+  versionsKey() { return LS + ':versions:' + (this.user?.id || 'local'); },
+  versions() { try { return JSON.parse(localStorage.getItem(this.versionsKey())) || []; } catch (e) { return []; } },
+  keepVersion(state, reason) {
+    if (!state) return;
+    const { dirty, owner, baseAt, baseSig, ...clean } = state;
+    let list = this.versions();
+    if (list.some((v) => sameContent(v.state, clean))) return; // déjà gardée
+    list.unshift({ at: Date.now(), reason, state: clean }); list = list.slice(0, 10);
+    for (;;) { try { localStorage.setItem(this.versionsKey(), JSON.stringify(list)); return; } catch (e) { if (list.length <= 1) return; list = list.slice(0, -1); } }
+  },
+  /** Récupère les données du compte. Plus de « la plus récente gagne » à l'aveugle : chaque copie retient la version
+      du compte sur laquelle elle s'appuie (baseAt). Modifiée à la fois ici et ailleurs = conflit : la version du compte
+      est affichée et celle de ce téléphone est mise de côté (Profil → Versions gardées), jamais effacée sans copie. */
   async pull() {
     if (!on('synchronisation') || inMaintenance()) { this.status = 'paused'; this.err = inMaintenance() ? 'maintenance en cours' : 'synchronisation suspendue'; return; }
     const pend = this.takePending();
@@ -1645,11 +1713,24 @@ const store = {
     this.status = 'ok'; this.lastOk = Date.now();
     if (row && row.state) {
       const remoteTime = Date.parse(row.updated_at) || 0;
-      if (mine && local.dirty && (local.updatedAt || 0) > remoteTime) { this.data = local; this.data.owner = this.user.id; await this.push(); return; }
-      this.data = { ...row.state, owner: this.user.id, dirty: false };
+      if (mine && local.dirty) {
+        // Le compte n'a pas changé depuis la dernière synchronisation : on envoie simplement les saisies de ce téléphone.
+        if (local.baseAt && local.baseAt === row.updated_at) { this.data = local; this.data.owner = this.user.id; await this.push(); return; }
+        // Le compte a été réécrit ailleurs mais SANS changement de contenu (ex. mise à jour des règles à l'ouverture) : pas un conflit.
+        if (local.baseAt && local.baseSig && local.baseSig === contentSig(row.state)) { this.data = local; this.data.owner = this.user.id; this.data.baseAt = row.updated_at; await this.push(); return; }
+        if (!sameContent(local, row.state)) {
+          if (local.baseAt === undefined && (local.updatedAt || 0) > remoteTime) {
+            // Copie d'une version précédente de l'application (sans repère) : règle d'avant conservée, mais la version du compte est d'abord mise de côté.
+            this.keepVersion(row.state, 'compte'); this.data = local; this.data.owner = this.user.id; this.data.baseAt = row.updated_at; await this.push(); return;
+          }
+          // Conflit : modifié ici ET sur un autre appareil. Aucune des deux versions n'est perdue.
+          this.keepVersion(local, 'conflit'); this.conflict = Date.now();
+        }
+      }
+      this.data = { ...row.state, owner: this.user.id, dirty: false, baseAt: row.updated_at, baseSig: contentSig(row.state) };
       this.writeLocal();
     } else if (mine && local) {
-      this.data = local; this.data.owner = this.user.id; this.data.updatedAt = this.data.updatedAt || Date.now();
+      this.data = local; this.data.owner = this.user.id; this.data.updatedAt = this.data.updatedAt || Date.now(); this.data.baseAt = null; // null = « le compte n'avait pas encore de données »
       await this.push(); // première connexion : on envoie les données déjà saisies sur ce téléphone
     } else {
       this.data = null; this.writeLocal();
@@ -1662,22 +1743,34 @@ const store = {
     this.writeLocal();
     clearTimeout(this.timer); this.timer = setTimeout(() => this.push(), 800);
   },
-  async push() {
+  /** Envoi conditionnel : la ligne du compte n'est modifiée que si elle est encore la version sur laquelle s'appuie
+      ce téléphone (filtre sur updated_at). Sinon, rien n'est écrasé : on relit le compte et le conflit est traité par pull(). */
+  async push(retry = true) {
     if (!sb || !this.user || !this.data) return;
     if (!on('synchronisation') || inMaintenance()) { this.status = 'paused'; this.err = inMaintenance() ? 'maintenance en cours' : 'synchronisation suspendue'; syncBadge(); return; }
     if (this.pushing) { this.again = true; return; }
     this.pushing = true;
-    const { dirty, ...state } = this.data;
+    const { dirty, baseAt, baseSig, ...state } = this.data;
+    let conflict = false;
     try {
-      const { error, status } = await sb.from('user_data').upsert({ user_id: this.user.id, state, updated_at: new Date(this.data.updatedAt || Date.now()).toISOString() });
-      if (error) { error.status = error.status || status; throw error; }
-      if (this.data && (this.data.updatedAt || 0) <= (state.updatedAt || 0)) { this.data.dirty = false; this.writeLocal(); }
-      this.status = 'ok'; this.err = ''; this.lastOk = Date.now();
-      // Utilisation réelle = des journées d'heures ont été ajoutées, modifiées ou supprimées (au plus une mesure toutes les 10 minutes).
-      const sig = JSON.stringify(this.data.shifts || []);
-      if (sig !== (this.shiftSig ?? '[]') && Date.now() - (this.lastEditTrack || 0) > 600000) { this.shiftSig = sig; this.lastEditTrack = Date.now(); track('edit'); }
+      const at = new Date(this.data.updatedAt || Date.now()).toISOString();
+      const t = sb.from('user_data');
+      const { data, error, status } = baseAt
+        ? await t.update({ state, updated_at: at }).eq('user_id', this.user.id).eq('updated_at', baseAt).select('updated_at')
+        : await t.insert({ user_id: this.user.id, state, updated_at: at }).select('updated_at');
+      if (error && (error.code === '23505' || status === 409)) conflict = true; // la ligne existe déjà : créée par un autre appareil
+      else if (error) { error.status = error.status || status; throw error; }
+      else if (!data || !data.length) conflict = true; // la version du compte a changé depuis la dernière synchronisation
+      else {
+        if (this.data) { this.data.baseAt = data[0].updated_at; this.data.baseSig = contentSig(state); if ((this.data.updatedAt || 0) <= (state.updatedAt || 0)) this.data.dirty = false; this.writeLocal(); }
+        this.status = 'ok'; this.err = ''; this.lastOk = Date.now();
+        // Utilisation réelle = des journées d'heures ont été ajoutées, modifiées ou supprimées (au plus une mesure toutes les 10 minutes).
+        const sig = JSON.stringify(this.data.shifts || []);
+        if (sig !== (this.shiftSig ?? '[]') && Date.now() - (this.lastEditTrack || 0) > 600000) { this.shiftSig = sig; this.lastEditTrack = Date.now(); track('edit'); }
+      }
     } catch (e) { this.status = 'offline'; this.err = serverError(e, e?.status); }
     this.pushing = false;
+    if (conflict && retry) { this.again = false; await this.pull(); if (this.conflict) conflictNotice(); else if (this.data?.dirty) await this.push(false); syncBadge(); return; }
     if (this.again) { this.again = false; await this.push(); }
     syncBadge();
   },
@@ -1688,6 +1781,7 @@ const store = {
       // Données pas encore envoyées : gardées sur le téléphone et renvoyées à la prochaine connexion de ce compte.
       if (keep && this.data && this.data.dirty && this.user) localStorage.setItem(LS + ':attente:' + this.user.id, JSON.stringify(this.data));
       localStorage.removeItem(LS);
+      if (!keep && this.user) localStorage.removeItem(this.versionsKey()); // suppression du compte : les versions gardées partent aussi
     } catch (e) {}
     this.data = null; this.user = null;
   },
@@ -1697,6 +1791,24 @@ const store = {
   },
   dropPending() { try { localStorage.removeItem(LS + ':attente:' + this.user.id); } catch (e) {} },
 };
+/** Comparaison du contenu de deux copies, sans tenir compte de l'ordre des clés (jsonb le change) ni des repères de synchronisation. */
+function stableJson(o) { return Array.isArray(o) ? '[' + o.map(stableJson).join(',') + ']' : o && typeof o === 'object' ? '{' + Object.keys(o).sort().map((k) => JSON.stringify(k) + ':' + stableJson(o[k])).join(',') + '}' : JSON.stringify(o ?? null); }
+function contentJson(x) { const { dirty, owner, baseAt, baseSig, updatedAt, ...r } = x || {}; return stableJson(r); }
+function sameContent(a, b) { return contentJson(a) === contentJson(b); }
+/** Empreinte courte du contenu (cyrb53) : permet de savoir si la version du compte a réellement changé de contenu. */
+function contentSig(x) { const t = contentJson(x); let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36); }
+function conflictNotice() { toast('Vos données ont aussi été modifiées sur un autre appareil. La version du compte est affichée ; celle de ce téléphone est gardée (Profil → Versions gardées).', true); if (typeof render === 'function') render(); }
+const VERSION_WHY = { conflit: 'Version de ce téléphone, mise de côté : vos données avaient aussi été modifiées sur un autre appareil', compte: 'Version du compte, remplacée par celle de ce téléphone', 'avant-restauration': 'Version d\'avant une restauration' };
+/** Versions gardées sur ce téléphone (sauvegardes automatiques avant tout remplacement). Montants masqués : on montre les journées. */
+function versionsCard() {
+  const list = store.user ? store.versions() : []; if (!list.length) return '';
+  return `<section class="card" id="versions"><h3>Versions gardées sur ce téléphone</h3>
+    ${store.conflict ? '<p class="warnt">Vos données ont été modifiées sur ce téléphone et sur un autre appareil. La version du compte est affichée ; celle de ce téléphone est gardée ci-dessous.</p>' : ''}
+    <p class="small">Copie faite automatiquement avant chaque remplacement de vos données. Rien n'est effacé sans copie. Les 10 dernières sont gardées, sur ce téléphone seulement.</p>
+    ${list.map((v, i) => `<div class="row"><span>${esc(new Date(v.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}<br><span class="small">${esc(VERSION_WHY[v.reason] || 'Version gardée')} · ${(v.state?.shifts || []).length} journée(s)</span></span><button class="btn soft" data-a="verrestore" data-i="${i}">Remettre</button></div>`).join('')}</section>`;
+}
 function serverLine() {
   if (!store.user) return '';
   if (store.status === 'ok') return `Serveur : en ligne ✓${store.lastOk ? ` · dernier échange à ${new Date(store.lastOk).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : ''}`;
@@ -1708,6 +1820,7 @@ function syncBadge() {
   const sv = document.getElementById('srvstate'); if (sv) sv.textContent = serverLine();
   const el = document.getElementById('syncstate'); if (!el) return;
   if (!store.user) { el.textContent = ''; return; }
+  if (store.conflict && !store.data?.dirty) { el.innerHTML = '<span class="warnt">Modifié aussi sur un autre appareil : la version du compte est affichée.</span> La version de ce téléphone est gardée plus bas (Versions gardées).'; return; }
   if (!store.data?.dirty) { el.innerHTML = '<span class="ok">Enregistré dans votre compte ✓</span>'; return; }
   if (!navigator.onLine) { el.textContent = 'Hors connexion : sera envoyé au retour du réseau.'; return; }
   if (store.status === 'paused') { el.innerHTML = '<span class="warnt">Synchronisation suspendue par l\'administrateur.</span><br>Vos saisies sont gardées sur ce téléphone et partiront à la reprise. Ne vous déconnectez pas d\'ici là.'; return; }
@@ -1743,8 +1856,10 @@ const authError = (e) => {
 };
 
 /* ====================== Outils ====================== */
-const APP_URL = 'https://willnvest.github.io/Mes-Heures/';
-const APP_VERSION = '2026.12.22-v26';
+const APP_URL = 'https://mesheures.willnvest.fr/'; // domaine du site depuis le 21/12/2026 (CNAME)
+const APP_VERSION = '2026.12.22-v27';
+/** Version lisible, affichée sur l'écran de connexion : « Version 26 · 22/12/2026 ». */
+const versionLabel = () => { const m = /^(\d{4})\.(\d{2})\.(\d{2})-v(\d+)$/.exec(APP_VERSION); return m ? `Version ${m[4]} · ${m[3]}/${m[2]}/${m[1]}` : 'Version ' + APP_VERSION; };
 
 /* ====================== Contrôle à distance (centre d'administration) ======================
    La configuration (arrêt général, message, interrupteurs) est lue dans Supabase au démarrage, toutes les minutes
@@ -1880,7 +1995,7 @@ async function checkAdmin() {
   try { const { data, error } = await sb.rpc('admin_whoami', { p_login: false }); const was = !!S.isAdmin; S.isAdmin = !error && data?.listed === true; if (was !== S.isAdmin && S.started && !S.busy && !MODAL.cancel && S.view === 'reglages') render(); } catch (e) { S.isAdmin = false; }
 }
 /** Lien de partage UNIQUE, identique pour tous les comptes (plus de lien personnel ni de parrainage). */
-const SHARE_URL = 'https://willnvest.github.io/Mes-Heures/partage';
+const SHARE_URL = 'https://mesheures.willnvest.fr/partage';
 /** Ancien lien personnel (?r=CODE) encore en circulation : ouvert normalement, sans parrainage ni comptage ; le code est retiré de l'adresse. */
 function captureReferral() {
   try {
@@ -2076,6 +2191,46 @@ const PROVISIONAL = {
   overtime: { enabled: true, weeklyThresholdHours: 35, tranches: [{ upToHours: 43, ratePct: 125 }, { upToHours: null, ratePct: 150 }], stacking: 'additive' },
   breaksPaid: false, startRoundUpToHour: false, ...clone(PROVISIONAL_PAY),
 };
+/** Référentiel des règles de comptage et de paie globales (SENTINEL 2.0, lot D), même format que REFERENTIEL_PAIE (moteur).
+ *  « groupe » = groupe de règles affiché dans Réglages ; referentielComptageEcarts() vérifie valeurs et statuts. */
+const SRC_ACC = 'bulletin et relevé d\'heures Accesud d\'octobre 2026 ; brut de novembre 2026 reconstitué au centime (nuits, dimanches, samedis, 11 novembre travaillés)';
+const REFERENTIEL_COMPTAGE = [
+  ...[['nuit', 'Plage de nuit', '22:00-05:00', 'majorations', (r) => r.night.start + '-' + r.night.end], ['maj_nuit', 'Majoration de nuit', 200, 'majorations', (r) => r.premiums.nightPct],
+      ['maj_dimanche', 'Majoration du dimanche', 200, 'majorations', (r) => r.premiums.sundayPct], ['maj_ferie', 'Majoration des jours fériés', 200, 'majorations', (r) => r.premiums.holidayPct],
+      ['maj_samedi', 'Samedi payé en « Hrs Sup 150 % »', 150, 'majorations', (r) => r.premiums.saturdayPct], ['cumul', 'Une seule majoration par heure (la nuit l\'emporte)', 'max', 'majorations', (r) => r.premiums.stacking],
+      ['pauses', 'Pauses non payées', false, 'comptage', (r) => r.breaksPaid], ['debut', 'Début compté à l\'heure pleine', true, 'comptage', (r) => r.startRoundUpToHour],
+      ['hs_hebdo', 'Pas d\'heures sup à la semaine (seulement le samedi)', false, 'heuresSup', (r) => r.overtime.enabled]]
+    .flatMap(([k, regle, valeur, groupe, lire]) => [
+      { id: 'accesud:' + k, agence: 'accesud', groupe, regle, valeur, lire, du: '2026-10-14', source: SRC_ACC, statut: 'confirmee', verifieLe: '2026-12-15' },
+      ...['adecco', 'manpower'].map((a) => ({ id: a + ':' + k, agence: a, groupe, regle, valeur, lire, du: null, source: 'repris d\'Accesud en attendant un relevé et un bulletin de l\'agence', statut: 'provisoire', verifieLe: null }))]),
+  { id: 'accesud:ifm', agence: 'accesud', groupe: 'interim', regle: 'IFM et congés payés (minimum légal, art. L1251-32 et L1251-19)', valeur: 10, lire: (r) => r.interim.ifmPct, du: null, source: 'Code du travail ; pas encore vu sur un bulletin de fin de mission', statut: 'provisoire', verifieLe: null },
+  { id: 'accesud:cotisations', agence: 'accesud', groupe: 'cotisations', regle: 'Taux global de cotisations salariales', valeur: COTIS_REF, lire: (r) => r.net.contributionsPct, du: '2026-11-01', source: 'bulletin Accesud de novembre 2026 (brut 2 966,85 €, net avant impôt 2 375,20 €)', statut: 'deduite', verifieLe: '2026-12-15' },
+  ...['adecco', 'manpower'].flatMap((a) => [
+    { id: a + ':ifm', agence: a, groupe: 'interim', regle: 'IFM et congés payés (minimum légal)', valeur: 10, lire: (r) => r.interim.ifmPct, du: null, source: 'Code du travail, art. L1251-32 et L1251-19', statut: 'provisoire', verifieLe: null },
+    { id: a + ':cotisations', agence: a, groupe: 'cotisations', regle: 'Taux global de cotisations salariales', valeur: COTIS_REF, lire: (r) => r.net.contributionsPct, du: null, source: 'repris d\'Accesud (aucun bulletin de l\'agence)', statut: 'provisoire', verifieLe: null }]),
+];
+/** Détail du référentiel pour l'agence : chaque règle avec son statut, sa source et sa date de vérification (aucune n'est présentée plus sûre qu'elle n'est). */
+function refDetails(key) {
+  const bar = ['accesud'].includes(key) ? key : 'commun';
+  const rows = [...REFERENTIEL_COMPTAGE.filter((r) => r.agence === key), ...REFERENTIEL_PAIE.filter((r) => r.agence === bar)];
+  if (!rows.length) return '';
+  const cls = { confirmee: 'ok', deduite: 'ok', provisoire: 'warn', inconnue: 'bad' };
+  return `<details><summary class="small">Détail des règles : statut, source, vérification (${rows.length})</summary>${rows.map((r) => `<div class="ln"><div><b>${esc(r.regle)}</b><small>${esc(r.source)}${r.verifieLe ? ' · vérifiée le ' + esc(r.verifieLe.split('-').reverse().join('/')) : ''}</small></div><span class="badge ${cls[r.statut]}">${esc(STATUTS_REGLE[r.statut])}</span></div>`).join('')}
+    <p class="small">Confirmée : lue sur un document réel et recalculée au centime. Déduite : calculée à partir d'un document ou d'un taux légal. Provisoire : valeur d'attente. Inconnue : non comptée.</p></details>`;
+}
+const RANG_STATUT = { confirmee: 3, deduite: 2, provisoire: 1, inconnue: 0 };
+/** Écarts entre le référentiel et les règles réellement utilisées, et statuts trop optimistes dans Réglages. */
+function referentielComptageEcarts() {
+  const e = [];
+  for (const r of REFERENTIEL_COMPTAGE) {
+    const ag = AGENCIES[r.agence]; if (!ag?.rules) { e.push(r.id + ' : agence sans règles'); continue; }
+    if (JSON.stringify(r.lire(ag.rules)) !== JSON.stringify(r.valeur)) e.push(r.id + ' : valeur différente de celle utilisée (' + JSON.stringify(r.lire(ag.rules)) + ')');
+    const g = ag.groups[r.groupe]; // un groupe « vérifié » ne peut pas contenir de règle provisoire ou inconnue
+    if (['verifie', 'valide'].includes(g) && RANG_STATUT[r.statut] < 2) e.push(r.id + ' : groupe « ' + r.groupe + ' » affiché vérifié avec une règle ' + r.statut);
+    if (r.statut !== 'inconnue' && r.statut !== 'provisoire' && (!r.du || !r.verifieLe)) e.push(r.id + ' : date d\'effet ou de vérification manquante');
+  }
+  return e;
+}
 const STATUS = {
   non_renseigne: ['Non renseigné', 'bad', () => 'Aucune règle de paie de cette agence n\'est connue. L\'application utilise des paramètres provisoires : minimums légaux seulement (heures sup +25 % / +50 % au-delà de 35 h, IFM et congés payés 10 %), sans majoration de nuit, dimanche ou férié. Les montants sont provisoires : réglez les majorations d\'après votre bulletin.'],
   provisoire: ['Provisoire', 'warn', (ag) => `Les règles propres à ${ag.name} ne sont pas encore vérifiées. En attendant le relevé d'heures et le bulletin, le comptage des heures et les majorations reprennent ceux d'Accesud ; l'IFM, les congés payés et les cotisations sont des valeurs provisoires. Les montants sont donc provisoires.`],
@@ -2234,7 +2389,8 @@ V.compte = () => {
   if (S.authMode === 'signup' && !on('inscription')) S.authMode = 'login';
   const signup = S.authMode === 'signup';
   return `<div class="welcome"><div class="mark">${LOGO}</div><h1>Mes heures</h1>
-    <p class="lead">Vos heures et votre salaire estimé. Votre compte garde tout votre historique, même si vous changez de téléphone.</p></div>
+    <p class="lead">Vos heures et votre salaire estimé. Votre compte garde tout votre historique, même si vous changez de téléphone.</p>
+    <p class="small" id="appversion">${esc(versionLabel())}</p></div>
   ${on('inscription') ? `<div class="seg3"><button class="${!signup ? 'on' : ''}" data-a="authmode" data-v="login">J'ai un compte</button><button class="${signup ? 'on' : ''}" data-a="authmode" data-v="signup">Créer un compte</button></div>` : '<p class="small center">La création de nouveaux comptes est temporairement indisponible.</p>'}
   ${!signup && !on('connexion') ? '<section class="card attn"><h3>Connexion temporairement indisponible</h3><p>Réessayez un peu plus tard. Vos données sont conservées.</p></section>' : ''}
   <form class="card" id="f-auth">
@@ -2448,6 +2604,7 @@ V.reglages = () => {
   return `<section class="card"><h3>Règles de paie : ${esc(ag.name)}</h3><p>${badge(rel)}</p>
     <p class="small">${esc(rel.text)}</p>
     ${groupList(ag)}
+    ${refDetails(rel.key)}
     ${ag.sources.length ? `<p class="small">Contrôlées sur : ${esc(ag.sources.join(' et '))}.</p>` : `<p class="small">Justificatifs reçus : aucun pour l'instant.</p>`}
     ${rel.custom ? '<p class="warnt">Vous avez modifié ces réglages vous-même : ils ne suivent plus les règles de l\'agence.</p>' : ''}
     <button class="btn soft" data-a="applyagency">${ag.rules ? `Remettre les règles ${esc(ag.name)} d'origine` : 'Remettre les paramètres provisoires'}</button>
@@ -2533,6 +2690,7 @@ V.profil = () => {
     <button class="btn line" data-a="srvtest">Tester la connexion au serveur</button>
     <p class="small">Après une réinstallation ou sur un autre téléphone, connectez-vous avec le même e-mail : tout votre historique revient.</p>
     ${acc}<button class="btn line" data-a="logout">Me déconnecter</button></section>
+  ${versionsCard()}
   <section class="card"><h3>Copie de secours</h3>
     <p class="small">En plus du compte, vous pouvez garder une copie dans un fichier.</p>
     <div class="two"><button class="btn soft" data-a="backup">Sauvegarder</button><label class="btn soft filebtn">Restaurer<input type="file" id="restore" accept=".json,application/json" hidden></label></div>
@@ -2580,7 +2738,7 @@ V.confidentialite = () => {
     <p>Le registre des comptes sert à gérer le service : savoir qui est inscrit, suspendre un compte en cas d'abus, répondre à vos demandes. L'activité et le parrainage servent à mesurer, sous forme de chiffres d'ensemble, combien de personnes utilisent et partagent l'application. Vos coordonnées ne sont jamais utilisées à des fins commerciales ni transmises à quiconque.</p>
     <p class="small">Base légale : vous utilisez l'application volontairement, pour votre propre usage ; elle ne peut pas fonctionner sans ces données. Base légale retenue : ${todo(PRIVACY.baseLegale, 'base légale à confirmer par le responsable')}. Statistiques et parrainage : ${todo(PRIVACY.baseStats, 'base légale à décider par le responsable')}.</p>`)}
   ${sec('Estimation du salaire : avertissement', `<p>${esc(AVERTISSEMENT)}</p>`)}
-  ${sec('Où sont les données', `<p><b>Sur votre téléphone</b>, pour que l'application marche même sans réseau.</p>
+  ${sec('Où sont les données', `<p><b>Sur votre téléphone</b>, pour que l'application marche même sans réseau. Le téléphone garde aussi jusqu'à 10 versions précédentes de vos données, copiées avant chaque remplacement (par exemple si vous avez modifié vos heures sur deux appareils) ; elles ne quittent pas le téléphone, restent après une simple déconnexion (comme les saisies pas encore envoyées) et sont effacées quand vous effacez vos données ou supprimez votre compte.</p>
     <p><b>Dans votre compte en ligne</b>, chez Supabase (hébergeur de bases de données), région : ${todo(PRIVACY.regionServeur, 'région du serveur Supabase')}.</p>
     <p>L'application elle-même est publiée par GitHub Pages. Les bibliothèques de programmes (connexion, PDF, Excel) et la police d'écriture sont fournies par l'application elle-même : aucun autre service n'est contacté au chargement.</p>
     <p class="small">Prestataires utilisés : Supabase (comptes et données), GitHub (publication de l'application).</p>`)}
@@ -3001,6 +3159,12 @@ document.addEventListener('click', (ev) => {
     profedit: () => { S.profEdit = true; render(); },
     profcancel: () => { S.profEdit = false; render(); },
     clearf: () => { const i = b.closest('.fx').querySelector('input'); i.value = ''; i.focus(); },
+    verrestore: async () => {
+      const v = store.versions()[+ds.i]; if (!v) return;
+      if (!(await ask('Remettre cette version ?', `${(v.state?.shifts || []).length} journée(s). La version actuelle sera d'abord gardée dans la liste, puis remplacée sur ce téléphone et dans votre compte.`, 'Remettre'))) return;
+      const base = store.data?.baseAt, bsig = store.data?.baseSig; store.keepVersion(store.data, 'avant-restauration');
+      store.data = { ...v.state, baseAt: base === undefined ? null : base, baseSig: bsig }; store.conflict = null; migrate(); save(); toast('Version remise.'); render();
+    },
     resync: async () => { store.err = ''; syncBadge(); await store.push(); if (store.err) toast('Toujours impossible : envoyez-moi une capture du détail.', true); else toast('Enregistré dans votre compte.'); },
     acc: () => { S.acc = ds.v || null; render(); },
     eye: () => {
@@ -3013,7 +3177,7 @@ document.addEventListener('click', (ev) => {
     srvtest: async () => { toast('Test en cours…'); await store.pull(); if (store.status === 'ok' && store.data?.dirty) await store.push(); syncBadge(); toast(store.status === 'ok' ? 'Le serveur répond : tout fonctionne.' : serverLine(), store.status !== 'ok'); },
     backup: async () => {
       D().lastBackup = Date.now(); save();
-      await download(`mes-heures-sauvegarde-${today()}.json`, new Blob([JSON.stringify(D(), null, 1)], { type: 'application/json' }));
+      const { dirty, owner, baseAt, baseSig, ...clean } = D(); await download(`mes-heures-sauvegarde-${today()}.json`, new Blob([JSON.stringify(clean, null, 1)], { type: 'application/json' }));
       render();
     },
     share: async () => {
@@ -3041,7 +3205,7 @@ document.addEventListener('click', (ev) => {
     pdf: () => exportPdf(),
     xlsx: () => exportXls(),
     wipe: async () => { if (!(await ask('Effacer toutes vos données ?', 'Toutes vos journées, vos réglages et vos montants seront supprimés définitivement, sur ce téléphone et dans votre compte. Votre compte, lui, est gardé.', 'Tout effacer', true, { word: 'EFFACER' }))) return; try { if (sb && store.user) { const { error } = await sb.from('user_data').delete().eq('user_id', store.user.id); if (error) throw error; } } catch (e) { toast('Impossible d\'effacer en ligne (connexion ?). Réessayez.', true); return; }
-      store.dropPending(); store.data = null; store.writeLocal(); go('accueil'); },
+      store.dropPending(); try { localStorage.removeItem(store.versionsKey()); } catch (e) {} store.data = null; store.writeLocal(); go('accueil'); },
     logout: async () => {
       await store.flush();
       if (store.data?.dirty && !(await ask('Se déconnecter ?', 'Vos dernières données ne sont pas encore dans votre compte' + (store.err ? ` (${store.err})` : '') + '. Elles restent gardées sur ce téléphone et seront envoyées quand vous vous reconnecterez avec le même e-mail.', 'Me déconnecter'))) return;
@@ -3174,7 +3338,7 @@ document.addEventListener('submit', async (ev) => {
     const p = defaultPayParams('2000-01-01', cents);
     const m0 = identity(null);
     const prof = Object.fromEntries(Object.entries({ nom: m0.nom, tel: normPhone(m0.tel) || m0.tel, matricule: m0.matricule, agenceNom: f.agency.value === 'autre' ? m0.agenceNom : '' }).filter(([, v]) => v));
-    store.data = { name: tidy(f.elements.name.value), profile: prof, params: [p], shifts: [], slips: {}, interim: true, agency: f.agency.value, rulesV: 10, history: [] };
+    store.data = { name: tidy(f.elements.name.value), profile: prof, params: [p], shifts: [], slips: {}, interim: true, agency: f.agency.value, rulesV: 10, history: [], baseAt: null };
     applyAgency(store.data);
     save();
     if (identityOk() || Object.keys(identityErrors(identity())).length) { go('mois'); return; }
@@ -3301,7 +3465,9 @@ document.addEventListener('change', (ev) => {
       let d; try { d = JSON.parse(txt); } catch (e) { toast('Fichier illisible.', true); return; }
       if (!d || !Array.isArray(d.shifts) || !Array.isArray(d.params)) { toast('Ce fichier n\'est pas une sauvegarde « Mes heures ».', true); return; }
       if (!(await ask('Restaurer cette sauvegarde ?', `${d.shifts.length} journée(s). Les données actuelles de ce téléphone seront remplacées.`, 'Restaurer', true))) return;
-      store.data = d; migrate(); save(); toast('Sauvegarde restaurée.'); go('mois');
+      // La version actuelle est gardée avant d'être remplacée (Profil → Versions gardées) ; la sauvegarde part comme une modification normale.
+      const base = store.data?.baseAt, bsig = store.data?.baseSig; store.keepVersion(store.data, 'avant-restauration'); const { dirty, owner, baseAt, baseSig, ...clean } = d;
+      store.data = { ...clean, baseAt: base === undefined ? null : base, baseSig: bsig }; migrate(); save(); toast('Sauvegarde restaurée.'); go('mois');
     });
     return;
   }

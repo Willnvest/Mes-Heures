@@ -793,7 +793,8 @@ function computeMonth(shifts, params, year, month, opts = {}) {
  * Cotisations calculées ligne par ligne sur leurs assiettes réelles, au lieu d'un taux global.
  * Barèmes datés, par agence, avec source et niveau de fiabilité. Ajouter une agence = ajouter un barème.
  * ===================================================================== */
-/** Plafond mensuel de la Sécurité sociale (arrêtés annuels ; 2027 : montant annoncé par le BOSS). */
+/** Plafond mensuel de la Sécurité sociale (arrêtés annuels). 2025 : arrêté du 19/12/2024 ; 2026 : arrêté du 22/12/2025 (JO 23/12/2025) ;
+ *  2027 : arrêté du 18/11/2026 (JO 28/11/2026), vérifié le 22/12/2026. */
 const PMSS = [['2025-01-01', 392500], ['2026-01-01', 400500], ['2027-01-01', 407500]];
 function pmssCents(dateStr) { let v = null; for (const [d, c] of PMSS) if (dateStr >= d) v = c; return v; }
 /**
@@ -846,6 +847,59 @@ function pickBareme(agency, dateStr) {
     return list.find((b) => dateStr >= b.du && dateStr <= b.au) || null;
 }
 const NIVEAUX = { initiale: 'Estimation initiale', calibree: 'Estimation calibrée', verifiee: 'Estimation vérifiée' };
+
+/* =====================================================================
+ * RÉFÉRENTIEL DES RÈGLES DE PAIE (SENTINEL 2.0, lot D)
+ * Une ligne par règle : agence, règle, valeur, assiette, date d'entrée en vigueur, source, statut, date de dernière vérification.
+ * Statuts : confirmee  = lue sur un document réel (bulletin, relevé, texte officiel) ET recalculée au centime ;
+ *           deduite    = obtenue par calcul à partir de montants d'un document, ou taux légal appliqué sans bulletin de l'agence ;
+ *           provisoire = valeur d'attente (minimum légal ou reprise d'une autre agence), en attendant un justificatif ;
+ *           inconnue   = aucune information : la règle n'est PAS comptée.
+ * Ce référentiel DÉCRIT les règles utilisées ; il ne modifie aucun calcul. referentielEcarts() vérifie qu'il correspond
+ * exactement aux valeurs du moteur (tests/referentiel-paie.mjs) : une règle ne peut pas changer sans que ce tableau change.
+ * ===================================================================== */
+const STATUTS_REGLE = { confirmee: 'Confirmée', deduite: 'Déduite', provisoire: 'Provisoire', inconnue: 'Inconnue' };
+const SRC_OCT = 'bulletin Accesud du 14/10 au 31/10/2026 (détail ligne par ligne)';
+const REFERENTIEL_PAIE = [
+    // --- Plafond de la Sécurité sociale (tous) ---
+    { id: 'pmss-2025', agence: 'toutes', regle: 'Plafond mensuel de la Sécurité sociale', valeur: 392500, unite: 'centimes', assiette: '—', du: '2025-01-01', source: 'arrêté du 19/12/2024', statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'pmss-2026', agence: 'toutes', regle: 'Plafond mensuel de la Sécurité sociale', valeur: 400500, unite: 'centimes', assiette: '—', du: '2026-01-01', source: 'arrêté du 22/12/2025 (JO 23/12/2025) ; plafond proratisé du bulletin d\'octobre 2026 retrouvé au centime', statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'pmss-2027', agence: 'toutes', regle: 'Plafond mensuel de la Sécurité sociale', valeur: 407500, unite: 'centimes', assiette: '—', du: '2027-01-01', source: 'arrêté du 18/11/2026 (JO 28/11/2026)', statut: 'confirmee', verifieLe: '2026-12-22' },
+    // --- Accesud : cotisations salariales (barème accesud-2026) ---
+    { id: 'accesud:prevoyance', agence: 'accesud', regle: 'Complémentaire incapacité, invalidité, décès', valeur: 0.567, unite: '%', assiette: 'brut', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:sante', agence: 'accesud', regle: 'Complémentaire santé', valeur: 8.75, unite: 'centimes par heure', assiette: 'heures hors heures sup', du: '2026-10-14', source: SRC_OCT + ' : montant ÷ heures (taux imprimé arrondi 0,087)', statut: 'deduite', verifieLe: '2026-12-15' },
+    { id: 'accesud:vieillesse_plaf', agence: 'accesud', regle: 'Retraite : sécurité sociale plafonnée', valeur: 6.9, unite: '%', assiette: 'brut plafonné', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:vieillesse_deplaf', agence: 'accesud', regle: 'Retraite : sécurité sociale déplafonnée', valeur: 0.4, unite: '%', assiette: 'brut', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:compl_t1', agence: 'accesud', regle: 'Retraite complémentaire tranche 1 (3,15 % + 0,86 %)', valeur: 4.01, unite: '%', assiette: 'brut plafonné', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:csg_ded', agence: 'accesud', regle: 'CSG déductible', valeur: 6.8, unite: '%', assiette: '98,25 % du brut hors HS + parts patronales prévoyance et santé', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:csg_nd', agence: 'accesud', regle: 'CSG/CRDS non déductible', valeur: 2.9, unite: '%', assiette: 'idem CSG déductible', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:csg_hs', agence: 'accesud', regle: 'CSG/CRDS sur heures supplémentaires', valeur: 9.7, unite: '%', assiette: '98,25 % des heures sup', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:exo_hs', agence: 'accesud', regle: 'Exonération des heures supplémentaires', valeur: 11.31, unite: '%', assiette: 'heures sup (réduction)', du: '2026-10-14', source: SRC_OCT, statut: 'confirmee', verifieLe: '2026-12-15' },
+    { id: 'accesud:prevoyance_patronale', agence: 'accesud', regle: 'Part patronale prévoyance (entre dans l\'assiette CSG)', valeur: 0.6527, unite: '%', assiette: 'brut', du: '2026-10-14', source: SRC_OCT + ' : 9,20 € ÷ 1 409,63 €, confirmé par la base CSG', statut: 'deduite', verifieLe: '2026-12-15' },
+    // --- Commun (Adecco, Manpower, autres) : aucun bulletin de ces agences ---
+    ...[['vieillesse_plaf', 'Retraite : sécurité sociale plafonnée', 6.9, 'brut plafonné'], ['vieillesse_deplaf', 'Retraite : sécurité sociale déplafonnée', 0.4, 'brut'],
+        ['compl_t1', 'Retraite complémentaire tranche 1', 4.01, 'brut plafonné'], ['csg_ded', 'CSG déductible', 6.8, 'assiette CSG'], ['csg_nd', 'CSG/CRDS non déductible', 2.9, 'assiette CSG'],
+        ['csg_hs', 'CSG/CRDS sur heures supplémentaires', 9.7, '98,25 % des heures sup'], ['exo_hs', 'Exonération des heures supplémentaires', 11.31, 'heures sup (réduction)']]
+        .map(([k, regle, valeur, assiette]) => ({ id: 'commun:' + k, agence: 'commun', regle, valeur, unite: '%', assiette, du: '2025-01-01', source: 'taux légal national lu sur un bulletin Accesud 2026 (aucun bulletin de l\'agence)', statut: 'deduite', verifieLe: '2026-12-15' })),
+    { id: 'commun:prevoyance', agence: 'commun', regle: 'Prévoyance de l\'agence', valeur: null, unite: '%', assiette: 'brut', du: null, source: 'aucun document', statut: 'inconnue', verifieLe: null },
+    { id: 'commun:sante', agence: 'commun', regle: 'Complémentaire santé de l\'agence', valeur: null, unite: '—', assiette: '—', du: null, source: 'aucun document', statut: 'inconnue', verifieLe: null },
+];
+/** Contrôle : chaque ligne des barèmes et du plafond doit avoir sa ligne au référentiel, avec la même valeur. Renvoie la liste des écarts. */
+function referentielEcarts() {
+    const ecarts = []; const R = Object.fromEntries(REFERENTIEL_PAIE.map((r) => [r.id, r]));
+    for (const r of REFERENTIEL_PAIE) {
+        if (!STATUTS_REGLE[r.statut]) ecarts.push(r.id + ' : statut inconnu');
+        if (r.statut !== 'inconnue' && (r.valeur == null || !r.source || !r.verifieLe || !r.du)) ecarts.push(r.id + ' : valeur, source, date d\'effet ou date de vérification manquante');
+    }
+    for (const [d, c] of PMSS) { const r = R['pmss-' + d.slice(0, 4)]; if (!r || r.valeur !== c || r.du !== d) ecarts.push('plafond ' + d + ' absent ou différent'); }
+    for (const [agence, list] of Object.entries(BAREMES)) for (const b of list) {
+        for (const l of b.lignes) { const r = R[agence + ':' + l.id]; const v = l.centsParHeure ?? l.taux; if (!r || r.valeur !== v) ecarts.push(agence + ':' + l.id + ' absent ou différent'); }
+        if (b.prevoyancePatronalePct) { const r = R[agence + ':prevoyance_patronale']; if (!r || r.valeur !== b.prevoyancePatronalePct) ecarts.push(agence + ':prevoyance_patronale absent ou différent'); }
+        // Un barème « calibré » ou « vérifié » ne peut contenir que des règles confirmées ou déduites.
+        if (b.niveau !== 'initiale' && REFERENTIEL_PAIE.some((r) => r.agence === agence && ['provisoire', 'inconnue'].includes(r.statut))) ecarts.push(b.id + ' : niveau « ' + b.niveau + ' » avec une règle provisoire ou inconnue');
+    }
+    return ecarts;
+}
 
 function applyDetailedPayroll(pay, days, totals, p, ctx) {
     const last = `${ctx.year}-${pad(ctx.month)}-${pad(daysInMonth(ctx.year, ctx.month))}`;

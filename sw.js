@@ -1,6 +1,6 @@
 // Mise à jour automatique : la page est toujours rechargée depuis Internet quand c'est possible,
 // la copie en cache ne sert que hors connexion.
-const CACHE = 'mes-heures-v26';
+const CACHE = 'mes-heures-v27';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   './vendor/supabase.js', './vendor/xlsx.full.min.js', './vendor/jspdf.umd.min.js', './vendor/jspdf.plugin.autotable.min.js',
   './vendor/manrope-latin.woff2'];
