@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; connect-src 'self' https://mrkplkaornwpowbfyhhy.supabase.co wss://mrkplkaornwpowbfyhhy.supabase.co; img-src 'self' data: blob:; script-src 'self' 'sha256-oyjZ8D91DkmEPbzZXuSlbFdc4G8ZqhnAQ4PocyXmAWQ='">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; connect-src 'self' https://mrkplkaornwpowbfyhhy.supabase.co wss://mrkplkaornwpowbfyhhy.supabase.co; img-src 'self' data: blob:; script-src 'self' 'sha256-O1/T2zmBfnUlxVTvZ/xOnp+oZ9jd7n/StQMNOIAw7kY='">
 <title>Mes heures · Centre d'administration</title>
 <style>
 :root{--bg:#0b1220;--card:#131c2e;--card2:#1a2540;--ink:#eef2f8;--mut:#9aa6bd;--line:#26324d;--acc:#4a9de8;--ok:#3ccf8e;--warn:#f5a524;--bad:#ff5c5c;--rad:16px}
@@ -293,7 +293,7 @@ V.partages = () => { const s = S.stats || {};
     <div class="kpi"><b>${n(s.shares)}</b><span>partages faits depuis l'appli</span></div><div class="kpi"><b>${n(s.link_visits)}</b><span>visiteurs venus par un ancien lien personnel</span></div>
     <div class="kpi"><b>${n(s.referred_signups)}</b><span>inscriptions par ancien lien personnel</span></div><div class="kpi"><b>${n(s.direct_signups)}</b><span>inscriptions directes</span></div>
     <div class="kpi"><b>${pct(s.referred_signups, s.link_visits)}</b><span>conversion des anciens liens</span></div></div>
-    <p class="small">Depuis le 8 décembre 2026, tout le monde partage le même lien : https://willnvest.mesheures.willnvest.fr/partage. Le nombre de partages faits depuis l'application continue d'être compté. Les visites, inscriptions par lien et conversions affichées ici concernent uniquement les <b>anciens liens personnels</b> : elles sont conservées pour l'historique mais ne sont plus alimentées. Il n'y a plus de parrain ni de classement.</p></section>
+    <p class="small">Depuis le 8 décembre 2026, tout le monde partage le même lien : https://mesheures.willnvest.fr/partage. Le nombre de partages faits depuis l'application continue d'être compté. Les visites, inscriptions par lien et conversions affichées ici concernent uniquement les <b>anciens liens personnels</b> : elles sont conservées pour l'historique mais ne sont plus alimentées. Il n'y a plus de parrain ni de classement.</p></section>
 `; };
 V.journal = () => { const l = S.logs;
   return `<section class="card"><h2>Journal d'activité administrateur</h2><p class="small">Protégé : seuls les administrateurs peuvent le lire, et personne ne peut le modifier depuis l'application.</p>
